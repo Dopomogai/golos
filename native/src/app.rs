@@ -40,6 +40,7 @@ enum Work {
     Models,
 }
 enum Event {
+    Edited(Result<String>),
     Update(Result<(String, bool)>),
     Captured(Result<Vec<u8>>),
     Done(Box<Row>, Session),
@@ -189,7 +190,10 @@ struct Watch {
     anchored: bool,
     target: Target,
 }
+#[path = "voice.rs"]
+mod voice;
 struct App {
+    voice: voice::Voice,
     ui: Ui,
     state: State,
     work: Sender<Work>,
@@ -247,6 +251,7 @@ pub fn start(state: State, smoke: bool) {
     };
     APP.with_borrow_mut(|v| {
         *v = Some(App {
+            voice: Default::default(),
             ui,
             state,
             work: tx,
@@ -330,11 +335,14 @@ impl App {
                 data["appPath"] = json!(app);
             }
         }
+        data["wakeArmed"] = json!(self.voice.armed_until > 0);
+        data["candidateButton"] = json!(self.voice.candidate);
+        data["teaching"] = json!(self.voice.teaching != 0);
         data["parked"] = Value::Null;
         data["listening"] = json!(mac::check(self.tap));
         if !self.ui.smoke {
             let path = root().join("startup-status.json");
-            let flags = json!({"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"configured":self.state.ready,"listening":data["listening"]});
+            let flags = json!({"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"commands":self.state.config.commands.enabled,"wake":self.voice.armed_until!=0,"configured":self.state.ready,"listening":data["listening"]});
             if !path.is_symlink() && fs::read(&path).ok() != serde_json::to_vec(&flags).ok() {
                 let _ = save(&path, &flags);
             }
@@ -377,6 +385,10 @@ impl App {
         self.sync()
     }
     fn clear_draft(&mut self) {
+        if self.voice.pending.take().is_some() {
+            self.ui.offer_send(None);
+            self.ui.label("◉", "Golos");
+        }
         if self.draft.take().is_some() {
             self.ui.offer_send(None);
             self.ui.label("◉", "Golos");
@@ -549,15 +561,24 @@ impl App {
                 self.show(&e, true)
             }
         }
+        self.voice_tick(t);
         if let Some(result) = self.listener.as_ref().and_then(Listener::poll) {
             self.listener = None;
             match result {
                 Err(msg) => {
+                    if self.voice.by_voice {
+                        let _ = self.handle(Action::Abort);
+                    }
                     self.show(&msg, false);
                     self.ui
                         .label("!", "Команди недоступні. Завершіть запис клавішею.")
                 }
-                Ok(hit) if hit.action == Intent::Cancel || hit.cut == Some(0) => {
+                Ok(hit) if hit.cut == Some(0) && hit.action != Intent::Cancel => {
+                    if let Err(msg) = self.standalone(hit.action) {
+                        self.show(&msg, true)
+                    }
+                }
+                Ok(hit) if hit.action == Intent::Cancel => {
                     let _ = self.handle(Action::Abort);
                 }
                 Ok(hit) => {
@@ -576,6 +597,7 @@ impl App {
                         json!(crate::locale::notice(&text, self.state.english))
                     ));
                 }
+                Event::Edited(result) => self.edited(result),
                 Event::Captured(result) => self.captured(result),
                 Event::Done(r, s) => self.done(*r, s),
                 Event::Models(r) => match r {
@@ -762,6 +784,9 @@ impl App {
             return Ok(());
         }
         self.clear_draft();
+        self.voice.standby = None;
+        self.voice.teaching = 0;
+        self.voice.selection = None;
         self.command_window = None;
         self.command = None;
         self.listener = None;
@@ -776,6 +801,9 @@ impl App {
         } else {
             mac::Target::capture()?
         };
+        if self.voice.by_voice && !target.editable() {
+            return Err("Виберіть поле для диктування".into());
+        }
         if !self.state.ready {
             self.ui.open("providers");
             return Err("Виберіть підключення і натисніть «Зберегти»".into());
@@ -826,6 +854,8 @@ impl App {
         self.complete(None);
     }
     fn complete(&mut self, cut: Option<usize>) {
+        self.voice.selection = None;
+        self.voice.by_voice = false;
         self.listener = None;
         let Some(mic) = self.mic.take() else { return };
         self.phase = 3;
@@ -944,7 +974,10 @@ impl App {
     }
     fn handle(&mut self, a: Action) -> Result<()> {
         match a {
-            Action::Press(down) => self.press(down)?,
+            Action::Press(down) => {
+                self.voice.by_voice = false;
+                self.press(down)?
+            }
             Action::Handsfree(down) => {
                 if self.mic.is_some() {
                     self.locked = false;
@@ -962,10 +995,27 @@ impl App {
                         && self.probe.is_none()
                         && c.commands.active(&c.mode, self.private_next)
                     {
-                        self.listener = Some(Listener::start(
-                            mic.samples.clone(),
-                            c.commands.for_provider(&c.provider),
-                        ));
+                        let mut settings = c.commands.for_provider(&c.provider);
+                        if self.voice.by_voice {
+                            if settings.silence == 0 {
+                                settings.silence = 5
+                            }
+                            settings.phrases.remove(&Intent::Learned);
+                            settings.phrases.remove(&Intent::Send);
+                        } else {
+                            if !self.practice && settings.selection {
+                                self.voice.selection =
+                                    self.target.as_ref().and_then(Target::selected)
+                            }
+                            if self.practice
+                                || !self.target.as_ref().is_some_and(|t| {
+                                    self.state.buttons.iter().any(|b| b.bundle == t.bundle_id())
+                                })
+                            {
+                                settings.phrases.remove(&Intent::Learned);
+                            }
+                        }
+                        self.listener = Some(Listener::start(mic.samples.clone(), settings));
                         if !self.practice
                             && c.commands
                                 .phrases
@@ -985,7 +1035,11 @@ impl App {
             }
             Action::Space => self.ui.space_changed(),
             Action::Abort | Action::Wake => {
+                let update = self.voice.armed_until != 0 || self.voice.teaching != 0;
                 self.clear_draft();
+                self.disarm();
+                self.voice.teaching = 0;
+                self.voice.selection = None;
                 if matches!(a, Action::Wake) {
                     self.invalidate_candidate();
                     mac::reset();
@@ -1002,6 +1056,9 @@ impl App {
                     self.locked = false;
                     self.phase = 0;
                     self.ui.label("◉", "Скасовано")
+                }
+                if update {
+                    self.sync()
                 }
             }
             Action::Recheck => self.recheck_access(false),
@@ -1034,7 +1091,22 @@ impl App {
                         self.persist()
                     }
                 }
-                11 => {
+                ui::WAKE_TAG => self.arm()?,
+                ui::CONFIRM_TAG => {
+                    if let Some(p) = self.voice.pending.take() {
+                        self.ui.offer_send(None);
+                        self.ui.label("◉", "Golos");
+                        let ok = p.confirm();
+                        self.show(
+                            if ok {
+                                "Кнопку натиснуто"
+                            } else {
+                                "Дію не виконано. Перевірте вікно"
+                            },
+                            !ok,
+                        );
+                        return Ok(());
+                    }
                     if let Some(draft) = self.draft.take() {
                         self.ui.offer_send(None);
                         let ok = draft.confirm();
@@ -1055,6 +1127,8 @@ impl App {
                 }
                 8 => self.diagnostics()?,
                 10 if !self.busy && self.mic.is_none() => {
+                    self.disarm();
+                    self.clear_draft();
                     self.private_next = !self.private_next;
                     self.private_model = None;
                     self.watch = None;
@@ -1198,7 +1272,41 @@ impl App {
         self.last_notice.clear();
         self.invalidate_candidate();
         match action {
+            "wake" => {
+                self.arm()?;
+                return Ok(());
+            }
+            "teach" => {
+                self.clear_draft();
+                self.disarm();
+                self.voice.candidate = None;
+                self.voice.teaching = now() + 6000;
+                self.show("Наведіть курсор на кнопку", false);
+                return Ok(());
+            }
+            "endTeaching" => {
+                self.voice.teaching = 0;
+                self.voice.candidate = None;
+                self.ui.label("◉", "Golos");
+            }
+            "keepButton" => {
+                let rule = self
+                    .voice
+                    .candidate
+                    .take()
+                    .ok_or("Кнопку не вдалося однозначно визначити")?;
+                self.state.buttons.retain(|b| b.bundle != rule.bundle);
+                self.state.buttons.push(rule);
+                self.last_notice = "Дію збережено".into()
+            }
+            "forgetButton" => {
+                self.clear_draft();
+                self.state
+                    .buttons
+                    .retain(|b| Some(b.bundle.as_str()) != v["bundle"].as_str());
+            }
             "save" => {
+                self.disarm();
                 self.clear_draft();
                 let config: Config = serde_json::from_value(v["config"].clone())
                     .map_err(|_| "Некоректні налаштування")?;

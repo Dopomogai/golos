@@ -206,6 +206,8 @@ pub(crate) struct SavedThread {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct State {
+    #[serde(default)]
+    pub buttons: Vec<crate::mac::Button>,
     pub english: bool,
     pub active_app: String,
     pub(crate) parked: Vec<SavedThread>,
@@ -291,8 +293,10 @@ impl State {
         if !p.exists() {
             return Ok(Self::default());
         }
-        let s: Self = serde_json::from_slice(&fs::read(p).map_err(|_| "Не вдалося відкрити стан")?)
-            .map_err(|_| "Пошкоджено файл стану. Оригінал збережено.")?;
+        let mut s: Self =
+            serde_json::from_slice(&fs::read(p).map_err(|_| "Не вдалося відкрити стан")?)
+                .map_err(|_| "Пошкоджено файл стану. Оригінал збережено.")?;
+        s.config.commands.upgrade();
         s.config.validate()?;
         Ok(s)
     }

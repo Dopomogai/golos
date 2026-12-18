@@ -681,7 +681,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 11</span>
+    <span id="version">0.4.0 · alpha 12</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -1543,8 +1543,124 @@
         shorten: tr("Скоротити", "Shorten"),
         english: tr("Перекласти англійською", "Translate to English"),
         bold: tr("Жирний текст · Markdown", "Bold · Markdown"),
+        learned: tr("Натиснути навчену кнопку", "Press a learned button"),
         send: tr("Надіслати з підтвердженням", "Send with confirmation"),
       };
+    }
+    function voiceTools() {
+      const v = c.commands,
+        b = state.candidateButton,
+        hot = v.en ? "Golos, listen" : "Голос, слухай";
+      const action = v.phrases.learned || tr("фразу кнопки", "button phrase");
+      return (
+        card(
+          "<h2>" +
+            tr("Редагувати виділене", "Edit selected text") +
+            "</h2>" +
+            '<label class="line"><div>' +
+            tr(
+              "Дозволити заміну виділеного тексту",
+              "Allow replacing selected text",
+            ) +
+            '<p class="hint">' +
+            tr(
+              "Виділіть текст в іншій програмі. Натисніть fn + пробіл і скажіть лише команду, наприклад «Голос, коротше». Для списку, скорочення та перекладу Helium отримає виділений текст. Жирний Markdown працює локально.",
+              "Select text in another app. Start hands-free and say just the command, such as “Golos, shorter”. Lists, shortening and translation send the selection to Helium. Markdown bold stays local.",
+            ) +
+            '</p></div><input type="checkbox" data-voice="selection" ' +
+            (v.selection ? "checked" : "") +
+            "></label>",
+          "selection",
+        ) +
+        card(
+          '<div class="between"><h2>' +
+            tr("Навчити кнопці", "Teach a button") +
+            "</h2>" +
+            tag(tr("Одна на програму", "One per app")) +
+            "</div>" +
+            '<p class="hint">' +
+            tr(
+              "Після натискання «Показати кнопку» маєте 6 секунд. Перейдіть в іншу програму й наведіть курсор на кнопку. Натискати її не потрібно.",
+              "Choose Show a button. Within six seconds, switch apps and point at a button without clicking.",
+            ) +
+            "</p>" +
+            (b
+              ? line(
+                  esc(b.app),
+                  esc(b.label),
+                  btn("keepButton", tr("Зберегти дію", "Save action"), "main") +
+                    btn("endTeaching", tr("Відхилити", "Discard"), "ghost"),
+                )
+              : '<div class="row">' +
+                (state.teaching
+                  ? btn("endTeaching", tr("Скасувати", "Cancel"))
+                  : btn(
+                      "teach",
+                      tr("Показати кнопку", "Show a button"),
+                      "main",
+                    )) +
+                "</div>") +
+            (state.buttons || [])
+              .map((b) =>
+                line(
+                  esc(b.app),
+                  esc(b.label),
+                  btn(
+                    "forgetButton",
+                    tr("Видалити", "Remove"),
+                    "ghost",
+                    esc(b.bundle),
+                  ),
+                ),
+              )
+              .join("") +
+            "<small>" +
+            tr(
+              "У цій програмі натисніть fn + пробіл і скажіть лише «",
+              "In that app, start hands-free and say only “",
+            ) +
+            esc(action) +
+            tr(
+              "». Перевірте назву кнопки в меню ↗ Golos. Маєте 15 секунд на підтвердження.",
+              "”. Check the button name in the ↗ Golos menu. Confirm within 15 seconds.",
+            ) +
+            "</small>",
+          "training",
+        ) +
+        card(
+          '<div class="between"><h2>' +
+            tr("Голосовий запуск", "Voice start") +
+            "</h2>" +
+            tag(
+              state.wakeArmed
+                ? tr("Мікрофон увімкнено", "Mic enabled")
+                : tr("Вимкнено", "Off"),
+              state.wakeArmed ? "ok" : "",
+            ) +
+            "</div>" +
+            '<p class="hint">' +
+            tr(
+              "Під час очікування мікрофон працює локально. Виберіть текстове поле й скажіть «",
+              "The mic listens locally while armed. Focus a text field and say “",
+            ) +
+            hot +
+            tr(
+              "». Дочекайтеся крил і диктуйте. Після запуску звук отримає вибраний сервіс. Esc вимикає очікування.",
+              "”. Wait for the wings and dictate. After activation, audio goes to your selected provider. Esc disarms listening.",
+            ) +
+            "</p>" +
+            '<div class="row">' +
+            btn(
+              "wake",
+              state.wakeArmed
+                ? tr("Вимкнути", "Turn off")
+                : tr("Увімкнути на 5 хв", "Enable for 5 min"),
+              state.wakeArmed ? "ghost" : "main",
+            ) +
+            "</div>",
+          "voiceStart",
+        )
+      );
     }
     function commandPanel() {
       const v = c.commands,
@@ -1659,6 +1775,7 @@
           .join("") +
         "</section><br>" +
         commandPanel() +
+        voiceTools() +
         card(
           "<h2>" +
             tr("Ваші правила", "Your rules") +
@@ -1957,6 +2074,9 @@
       state = data;
       for (const k of requested) if (data.permissions[k]) requested.delete(k);
       state.config.handsfree ??= "";
+      const voice = state.config.commands;
+      voice.phrases.learned ??= state.presets[Number(voice.en)].learned || "";
+      voice.selection ??= false;
       state.config.per_app ??= false;
       if (!dirty) {
         c = JSON.parse(JSON.stringify(data.config));
@@ -2010,6 +2130,7 @@
       if (voice) {
         const v = c.commands;
         if (voice === "enabled") v.enabled = e.target.checked;
+        if (voice === "selection") v.selection = e.target.checked;
         if (voice === "silence") v.silence = Number(e.target.value);
         if (voice === "en") {
           const next = e.target.value === "en";
@@ -2070,6 +2191,46 @@
         state.english = english;
         render();
         send("language", { english });
+        return;
+      }
+      if (
+        ["wake", "teach", "endTeaching", "keepButton", "forgetButton"].includes(
+          a,
+        )
+      ) {
+        if (
+          dirty &&
+          !(a === "wake" && state.wakeArmed) &&
+          a !== "endTeaching"
+        ) {
+          ask(
+            tr("Збережіть зміни", "Save your changes"),
+            tr("Спершу збережіть налаштування.", "Save settings first."),
+            () => {},
+          );
+          return;
+        }
+        if (a === "forgetButton") {
+          ask(tr("Видалити дію?", "Remove action?"), id, () =>
+            send(a, { bundle: id }),
+          );
+          return;
+        }
+        if (a === "wake" && !state.wakeArmed) {
+          ask(
+            tr(
+              "Увімкнути мікрофон на 5 хвилин?",
+              "Enable the microphone for 5 minutes?",
+            ),
+            tr(
+              "Після кодової фрази Golos обробить запис за вашими налаштуваннями. Esc зупиняє очікування.",
+              "After the wake phrase, Golos processes speech using your settings. Esc stops listening.",
+            ),
+            () => send(a),
+          );
+          return;
+        }
+        send(a);
         return;
       }
       if (a === "preset") {

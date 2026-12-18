@@ -66,6 +66,9 @@ extern "C-unwind" fn reopen(_: &AnyObject, _: Sel, _: Id, _: Bool) -> Bool {
     enqueue(Action::Reopen);
     Bool::NO
 }
+// The hidden confirmation row must never overlap an ordinary menu item.
+pub const CONFIRM_TAG: isize = -1;
+pub const WAKE_TAG: isize = 11;
 extern "C-unwind" fn menu(_: &AnyObject, _: Sel, item: Id) {
     unsafe {
         let tag: isize = msg_send![item, tag];
@@ -343,7 +346,7 @@ impl Ui {
         }
         let menu = new(class!(NSMenu));
         let confirm_item: Id = msg_send![menu,addItemWithTitle:&*string(""),action:sel!(menu:),keyEquivalent:&*string("")];
-        let _: () = msg_send![confirm_item,setTag:11isize];
+        let _: () = msg_send![confirm_item,setTag:CONFIRM_TAG];
         let _: () = msg_send![confirm_item,setTarget:delegate];
         let _: () = msg_send![confirm_item,setHidden:true];
         for (i, title) in [
@@ -358,12 +361,16 @@ impl Ui {
             "Зберегти діагностику",
             "Завершити Golos",
             "Приватна фраза · увімкнути або скасувати",
+            "Голосовий запуск · 5 хв або вимкнути",
         ]
         .iter()
         .enumerate()
         {
             let it: Id = msg_send![menu,addItemWithTitle:&*string(title), action:sel!(menu:), keyEquivalent:&*string(if i==9{"q"}else{""})];
             menu_titles.push((it, *title));
+            if *title == "Голосовий запуск · 5 хв або вимкнути" {
+                debug_assert_eq!(i as isize, WAKE_TAG);
+            }
             let _: () = msg_send![it,setTag:i as isize];
             let _: () = msg_send![it,setTarget:delegate];
         }
@@ -372,7 +379,10 @@ impl Ui {
             let ws: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
             let nc: Id = msg_send![ws, notificationCenter];
             let _: () = msg_send![nc,addObserver:delegate, selector:sel!(space:), name:&*string("NSWorkspaceActiveSpaceDidChangeNotification"), object:null_mut::<AnyObject>()];
+            let dc: Id = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
+            let _: () = msg_send![dc,addObserver:delegate,selector:sel!(wake:),name:&*string("com.apple.screenIsLocked"),object:null_mut::<AnyObject>()];
             for s in [
+                "NSWorkspaceSessionDidResignActiveNotification",
                 "NSWorkspaceDidWakeNotification",
                 "NSWorkspaceWillSleepNotification",
                 "NSWorkspaceScreensDidWakeNotification",
@@ -459,6 +469,18 @@ impl Ui {
                 let _: () = msg_send![self.confirm_item,setTitle:&*string(&label)];
             }
             let _: () = msg_send![self.confirm_item,setHidden:target.is_none()];
+        }
+    }
+    pub fn offer_button(&self, b: &crate::mac::Button) {
+        let verb = if self.english {
+            "Click"
+        } else {
+            "Натиснути"
+        };
+        let label = format!("{verb} · {} · {}", b.app, b.label);
+        unsafe {
+            let _: () = msg_send![self.confirm_item,setTitle:&*string(&label)];
+            let _: () = msg_send![self.confirm_item,setHidden:false];
         }
     }
     pub fn reveal(&self) {

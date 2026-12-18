@@ -923,3 +923,243 @@ fn only_explicit_send_buttons() {
     }
     .confirm());
 }
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXUIElementCreateSystemWide() -> Ptr;
+    fn AXUIElementCopyElementAtPosition(root: Ptr, x: f32, y: f32, out: *mut Ptr) -> i32;
+    fn AXUIElementSetAttributeValue(
+        element: Ptr,
+        key: *const NSString,
+        value: *const NSString,
+    ) -> i32;
+    fn CGEventCreate(source: Ptr) -> Ptr;
+    fn CGEventGetLocation(event: Ptr) -> objc2_foundation::NSPoint;
+}
+#[derive(PartialEq, Debug)]
+pub struct Selection {
+    pub text: String,
+    range: [i64; 2],
+    title: String,
+}
+impl Target {
+    pub fn editable(&self) -> bool {
+        self.matches()
+            && self.field.as_ref().is_some_and(|f| unsafe {
+                matches!(
+                    text(f.0, "AXRole").as_str(),
+                    "AXTextField" | "AXTextArea" | "AXComboBox"
+                ) || attr(f.0, "AXSelectedTextRange").is_some()
+            })
+    }
+    pub fn selected(&self) -> Option<Selection> {
+        if !self.editable() {
+            return None;
+        }
+        let field = self.field.as_ref()?.0;
+        unsafe {
+            let v = attr(field, "AXSelectedTextRange")?;
+            let mut range = [0i64; 2];
+            if CFGetTypeID(v.0) != AXValueGetTypeID()
+                || !AXValueGetValue(v.0, 4, range.as_mut_ptr())
+                || range[0] < 0
+                || !(1..=8192).contains(&range[1])
+            {
+                return None;
+            }
+            let value = self.selection();
+            if value.trim().is_empty() || value.encode_utf16().count() != range[1] as usize {
+                return None;
+            }
+            let title = text(attr(field, "AXWindow")?.0, "AXTitle");
+            Some(Selection {
+                text: value,
+                range,
+                title,
+            })
+        }
+    }
+    pub fn replace(&self, selection: &Selection, replacement: &str) -> bool {
+        if self.selected().as_ref() != Some(selection) || replacement.trim().is_empty() {
+            return false;
+        }
+        let Some(f) = &self.field else { return false };
+        unsafe {
+            AXUIElementSetAttributeValue(
+                f.0,
+                &*NSString::from_str("AXSelectedText"),
+                &*NSString::from_str(replacement),
+            ) == 0
+        }
+    }
+    fn window(&self) -> Option<CF> {
+        if current().0 != self.pid || !trusted() {
+            return None;
+        }
+        let app = CF(unsafe { AXUIElementCreateApplication(self.pid) });
+        unsafe { attr(app.0, "AXFocusedWindow") }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Button {
+    pub app: String,
+    pub bundle: String,
+    pub label: String,
+    pub identifier: String,
+}
+unsafe fn button_name(node: Ptr) -> String {
+    let mut label = text(node, "AXTitle");
+    if label.trim().is_empty() {
+        label = text(node, "AXDescription")
+    }
+    label.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+impl Button {
+    pub fn pointed() -> Option<Self> {
+        let target = Target::capture().ok()?;
+        if target.pid == std::process::id() as i32 {
+            return None;
+        }
+        let bundle = target.bundle_id();
+        if bundle.is_empty() {
+            return None;
+        }
+        unsafe {
+            let event = CF(CGEventCreate(null_mut()));
+            let system = CF(AXUIElementCreateSystemWide());
+            if event.0.is_null() || system.0.is_null() {
+                return None;
+            }
+            let p = CGEventGetLocation(event.0);
+            let mut hit = null_mut();
+            if AXUIElementCopyElementAtPosition(system.0, p.x as f32, p.y as f32, &mut hit) != 0
+                || hit.is_null()
+            {
+                return None;
+            }
+            let mut el = CF(hit);
+            for _ in 0..5 {
+                let mut pid = 0;
+                if AXUIElementGetPid(el.0, &mut pid) != 0 || pid != target.pid || secure(&el) {
+                    return None;
+                }
+                if text(el.0, "AXRole") == "AXButton" {
+                    let label = button_name(el.0);
+                    let identifier = text(el.0, "AXIdentifier");
+                    if label.is_empty() || label.chars().count() > 64 || identifier.len() > 256 {
+                        return None;
+                    }
+                    let rule = Self {
+                        app: target.name.clone(),
+                        bundle,
+                        label,
+                        identifier,
+                    };
+                    let window = target.window()?;
+                    let found = rule.find(window.0)?;
+                    return CFEqual(found.0, el.0).then_some(rule);
+                }
+                el = attr(el.0, "AXParent")?;
+            }
+            None
+        }
+    }
+    unsafe fn find(&self, root: Ptr) -> Option<CF> {
+        // Refuse a partial or ambiguous search. Only visible window controls.
+        let mut queue = vec![CF(CFRetain(root))];
+        let mut found = None;
+        let start = std::time::Instant::now();
+        let mut budget = 300;
+        while let Some(el) = queue.pop() {
+            if start.elapsed().as_millis() > 350 || budget == 0 {
+                return None;
+            }
+            budget -= 1;
+            match text(el.0, "AXRole").as_str() {
+                "AXButton" => {
+                    if button_name(el.0) == self.label
+                        && text(el.0, "AXIdentifier") == self.identifier
+                    {
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some(el);
+                    }
+                    continue;
+                }
+                "AXTextField" | "AXTextArea" | "AXStaticText" | "AXImage" | "AXSecureTextField" => {
+                    continue
+                }
+                _ => {}
+            }
+            let Some(children) =
+                attr(el.0, "AXVisibleChildren").or_else(|| attr(el.0, "AXChildren"))
+            else {
+                continue;
+            };
+            if CFGetTypeID(children.0) != CFArrayGetTypeID() {
+                return None;
+            }
+            let n = CFArrayGetCount(children.0);
+            if n < 0 || n as usize + queue.len() > budget {
+                return None;
+            }
+            for i in 0..n {
+                queue.push(CF(CFRetain(CFArrayGetValueAtIndex(children.0, i))))
+            }
+        }
+        found
+    }
+}
+extern "C" {
+    fn CFRetain(p: Ptr) -> Ptr;
+}
+pub struct PendingButton {
+    window: CF,
+    button: CF,
+    pid: i32,
+    title: String,
+    pub rule: Button,
+    pub until: u64,
+}
+impl PendingButton {
+    pub fn prepare(t: &Target, rule: &Button) -> Option<Self> {
+        if t.bundle_id() != rule.bundle {
+            return None;
+        }
+        let window = t.window()?;
+        let title = unsafe { text(window.0, "AXTitle") };
+        let button = unsafe { rule.find(window.0) }?;
+        Some(Self {
+            window,
+            button,
+            pid: t.pid,
+            title,
+            rule: rule.clone(),
+            until: crate::state::now() + 15000,
+        })
+    }
+    pub fn confirm(self) -> bool {
+        let Ok(t) = Target::capture() else {
+            return false;
+        };
+        if self.until <= crate::state::now() || self.pid != t.pid {
+            return false;
+        }
+        let Some(fresh) = Self::prepare(&t, &self.rule) else {
+            return false;
+        };
+        unsafe {
+            let mut pid = 0;
+            fresh.title == self.title
+                && CFEqual(fresh.window.0, self.window.0)
+                && CFEqual(fresh.button.0, self.button.0)
+                && AXUIElementGetPid(fresh.button.0, &mut pid) == 0
+                && pid == t.pid
+                && current().0 == pid
+                && crate::state::now() < self.until
+                && AXUIElementPerformAction(fresh.button.0, &*NSString::from_str("AXPress")) == 0
+        }
+    }
+}

@@ -28,3 +28,12 @@ Golos, send
 PHRASES
 cargo test --offline --locked commands::tests::synthetic_commands -- --ignored --nocapture
 cargo test --offline --locked commands::worker_tests::trim_and_transcribe -- --ignored --nocapture
+while IFS='|' read -r name voice phrase; do
+  say -v "$voice" -o "$GOLOS_COMMAND_SAMPLES/$name.aiff" "$phrase"
+  ffmpeg -loglevel error -i "$GOLOS_COMMAND_SAMPLES/$name.aiff" -ar 16000 -ac 1 "$GOLOS_COMMAND_SAMPLES/$name.wav"
+done <<'VOICES'
+wake|Lesya|Голос, слухай
+wakeen|Samantha|Golos, listen
+learn|Lesya|Голос, виконай
+VOICES
+cargo test --offline --locked synthetic_wake_and_button -- --ignored --nocapture

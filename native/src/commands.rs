@@ -27,6 +27,7 @@ pub enum Intent {
     English,
     Bold,
     Send,
+    Learned,
 }
 
 pub fn defaults(en: bool) -> BTreeMap<Intent, String> {
@@ -38,6 +39,7 @@ pub fn defaults(en: bool) -> BTreeMap<Intent, String> {
         (Shorten, "Голос, коротше", "Golos, shorter"),
         (English, "Голос, англійською", "Golos, translate to English"),
         (Bold, "Голос, виділи жирним", "Golos, bold"),
+        (Learned, "Голос, виконай", "Golos, run action"),
         (Send, "Голос, відправляй", "Golos, send"),
     ]
     .into_iter()
@@ -52,6 +54,7 @@ pub struct Settings {
     pub en: bool,
     pub phrases: BTreeMap<Intent, String>,
     pub silence: u8,
+    pub selection: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -60,6 +63,7 @@ impl Default for Settings {
             en: false,
             phrases: defaults(false),
             silence: 0,
+            selection: false,
         }
     }
 }
@@ -71,6 +75,20 @@ fn normalize(text: &str) -> String {
         .join(" ")
 }
 impl Settings {
+    pub fn upgrade(&mut self) {
+        if self.phrases.contains_key(&Intent::Learned) {
+            return;
+        }
+        let default = defaults(self.en).remove(&Intent::Learned).unwrap();
+        let conflict = self
+            .phrases
+            .values()
+            .any(|p| normalize(p) == normalize(&default));
+        self.phrases.insert(
+            Intent::Learned,
+            if conflict { String::new() } else { default },
+        );
+    }
     pub fn for_provider(&self, provider: &str) -> Self {
         let mut settings = self.clone();
         if provider != "helium" {
@@ -132,7 +150,7 @@ struct Detector {
     timeout_sent: usize,
     has_body: bool,
 }
-fn voiced(chunk: &[f32]) -> bool {
+pub(crate) fn voiced(chunk: &[f32]) -> bool {
     chunk.iter().map(|x| x * x).sum::<f32>() > chunk.len() as f32 * 0.006f32.powi(2)
 }
 impl Detector {
@@ -169,9 +187,19 @@ impl Detector {
 }
 
 fn decode(model: &str, en: bool, bytes: &[u8], stop: &AtomicBool) -> Option<String> {
-    let dir = tempfile::tempdir().ok()?;
-    let path = dir.path().join("phrase.wav");
-    std::fs::write(&path, bytes).ok()?;
+    recognize_pcm(model, en, bytes, stop, false)
+}
+fn recognize_pcm(
+    model: &str,
+    en: bool,
+    bytes: &[u8],
+    stop: &AtomicBool,
+    wake: bool,
+) -> Option<String> {
+    use std::io::Write;
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
     // Fixed vocabulary hints only. User-provided phrases never become process arguments.
     let (lang, hint) = if en {
         (
@@ -181,16 +209,21 @@ fn decode(model: &str, en: bool, bytes: &[u8], stop: &AtomicBool) -> Option<Stri
     } else {
         ("uk","Голос, готово. Голос, скасуй. Голос, зроби списком. Голос, коротше. Голос, англійською.")
     };
+    let hint = if wake && !en { "Голос." } else { hint };
     let mut child = Command::new(crate::find_bin("whisper-cli", "GOLOS_WHISPER")?)
         .args([
-            "-m", model, "-nt", "-np", "-l", lang, "--prompt", hint, "-f",
+            "-m", model, "-nt", "-np", "-l", lang, "--prompt", hint, "-of", "golos", "-f", "-",
         ])
-        .arg(path)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let mut input = child.stdin.take()?;
+    let pcm = bytes.to_vec();
+    thread::spawn(move || {
+        let _ = input.write_all(&pcm);
+    });
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         match child.try_wait() {
@@ -496,6 +529,51 @@ mod worker_tests {
         panic!("No signal from listener")
     }
     #[test]
+    #[ignore = "local whisper-cli and synthetic speech"]
+    fn synthetic_wake_and_button() {
+        let path = std::path::PathBuf::from(std::env::var_os("GOLOS_COMMAND_SAMPLES").unwrap());
+        let read = |name: &str| {
+            let mut f = hound::WavReader::open(path.join(name)).unwrap();
+            assert_eq!(f.spec().sample_rate, 16000);
+            let mut data = f
+                .samples::<i16>()
+                .map(|x| x.unwrap() as f32 / 32768.)
+                .collect::<Vec<_>>();
+            data.extend(vec![0.; 16000]);
+            data
+        };
+        for (en, name) in [(false, "wake.wav"), (true, "wakeen.wav")] {
+            let mic = audio::Mic::fixture();
+            assert!(mic
+                .samples
+                .set(Samples {
+                    rate: 16000,
+                    data: Arc::new(Mutex::new(read(name)))
+                })
+                .is_ok());
+            let standby = Standby::with_mic(en, model().unwrap(), mic);
+            let end = Instant::now() + Duration::from_secs(12);
+            loop {
+                if let Some(v) = standby.poll() {
+                    assert!(v);
+                    break;
+                }
+                assert!(Instant::now() < end, "no wake for {name}");
+                thread::sleep(Duration::from_millis(20));
+            }
+            println!("matched {name}");
+        }
+        let hit = wait(&listen(
+            read("learn.wav"),
+            Settings {
+                enabled: true,
+                ..Default::default()
+            },
+        ));
+        assert_eq!(hit.action, Intent::Learned);
+        assert_eq!(hit.cut, Some(0));
+    }
+    #[test]
     fn silence_is_one_shot_and_never_requests_send() {
         let mut x = vec![0.1; 16000];
         x.extend(vec![0.; 16000 * 4]);
@@ -556,5 +634,123 @@ mod worker_tests {
                 && !transcript.contains("голос")
                 && !transcript.contains("golos")
         );
+    }
+}
+
+// Short, explicit, local listening session. The rolling buffer is separate
+// from dictation, including when the provider or retention settings change.
+pub struct Standby {
+    stop: Arc<AtomicBool>,
+    result: Receiver<bool>,
+    mic: audio::Mic,
+}
+impl Drop for Standby {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+fn wake_match(text: &str, en: bool) -> bool {
+    !text.contains(['?', '"', '«', '»', '“', '”', '\n'])
+        && normalize(text)
+            == if en {
+                "golos listen"
+            } else {
+                "голос слухай"
+            }
+}
+impl Standby {
+    pub fn start(en: bool, model: String) -> Self {
+        Self::with_mic(en, model, audio::Mic::start(Instant::now()))
+    }
+    fn with_mic(en: bool, model: String, mic: audio::Mic) -> Self {
+        let input = mic.samples.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let quitting = stop.clone();
+        let (tx, result) = mpsc::channel();
+        thread::spawn(move || {
+            let mut detector = Detector::default();
+            let mut blocked = false;
+            while !quitting.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(75));
+                let Some(src) = input.get() else { continue };
+                let rate = src.rate as usize;
+                let Ok(mut data) = src.data.lock() else { break };
+                detector.advance(&data, rate);
+                if detector.cursor.saturating_sub(detector.last) >= rate * 2 / 5 {
+                    let range = detector.candidate(rate);
+                    let whole = std::mem::take(&mut *data);
+                    drop(data);
+                    let ignore = blocked;
+                    detector = Detector::default();
+                    blocked = false;
+                    if ignore {
+                        continue;
+                    }
+                    if let Some(range) = range.filter(|r| r.len() <= rate * 4) {
+                        let Some(phrase) = audio::wav(&whole[range], src.rate)
+                            .ok()
+                            .and_then(|b| recognize_pcm(&model, en, &b, &quitting, true))
+                        else {
+                            let _ = tx.send(false);
+                            break;
+                        };
+                        // A continuation while Whisper was running is part of the conversation.
+                        if wake_match(&phrase, en)
+                            && src
+                                .data
+                                .lock()
+                                .is_ok_and(|data| !data.chunks(rate / 50).any(voiced))
+                        {
+                            let _ = tx.send(true);
+                            break;
+                        }
+                    }
+                } else if data.len() > rate * 6 {
+                    data.clear();
+                    detector = Detector::default();
+                    blocked = true;
+                }
+            }
+        });
+        Self { mic, stop, result }
+    }
+    pub fn poll(&self) -> Option<bool> {
+        if self.mic.failed() {
+            return Some(false);
+        }
+        match self.result.try_recv() {
+            Ok(v) => Some(v),
+            Err(mpsc::TryRecvError::Disconnected) => Some(false),
+            _ => None,
+        }
+    }
+}
+#[test]
+fn upgrades_preserve_custom_and_disabled_phrases() {
+    let mut c = Settings::default();
+    c.phrases.remove(&Intent::Learned);
+    c.phrases.insert(Intent::Done, "Голос виконай".into());
+    c.upgrade();
+    assert!(c.phrases[&Intent::Learned].is_empty());
+    assert!(c.validate().is_ok());
+    c.phrases.remove(&Intent::Done);
+    c.upgrade();
+    assert!(c.phrases[&Intent::Learned].is_empty());
+    c.phrases.remove(&Intent::Learned);
+    c.upgrade();
+    assert_eq!(c.phrases[&Intent::Learned], "Голос, виконай");
+}
+#[test]
+fn wake_is_a_separate_phrase() {
+    assert!(wake_match("Голос, слухай!", false));
+    assert!(wake_match("Golos, listen.", true));
+    for text in [
+        "голос",
+        "якщо кажу голос слухай",
+        "Голос, слухай?",
+        "голос слухай далі",
+        "«Голос, слухай»",
+    ] {
+        assert!(!wake_match(text, false))
     }
 }

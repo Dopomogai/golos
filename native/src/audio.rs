@@ -70,6 +70,17 @@ impl Mic {
             peak,
         }
     }
+    pub fn has_speech(&self) -> bool {
+        self.samples.get().is_some_and(|s| {
+            s.data.lock().is_ok_and(|d| {
+                d.chunks((s.rate / 50) as usize)
+                    .filter(|b| crate::commands::voiced(b))
+                    .take(8)
+                    .count()
+                    == 8
+            })
+        })
+    }
     pub fn failed(&self) -> bool {
         self.worker.is_finished()
     }

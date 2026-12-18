@@ -13,6 +13,7 @@ const fixture = {
   commandReady: true,
   presets: [
     {
+      learned: "Голос, виконай",
       done: "Голос, готово",
       cancel: "Голос, скасуй",
       list: "Голос, зроби списком",
@@ -22,6 +23,7 @@ const fixture = {
       send: "Голос, відправляй",
     },
     {
+      learned: "Golos, run action",
       done: "Golos, done",
       cancel: "Golos, cancel",
       list: "Golos, make a list",
@@ -295,6 +297,66 @@ if (en) {
             path: shot("commands"),
             animations: "disabled",
           });
+          await p.locator("[data-voice=selection]").check();
+          await p.locator("[data-voice=selection]").blur();
+          await p
+            .locator(".selection")
+            .evaluate((el) => el.scrollIntoView({ block: "start" }));
+          await click("save");
+          assert.equal(
+            (await p.evaluate(() => events.at(-1))).config.commands.selection,
+            true,
+          );
+          await click("teach");
+          assert.equal((await p.evaluate(() => events.at(-1))).action, "teach");
+          await p.evaluate(() =>
+            receive({
+              ...state,
+              candidateButton: {
+                app: "Notes",
+                label: english ? "New Note" : "Нова нотатка",
+                bundle: "demo.notes",
+              },
+              config: structuredClone(c),
+            }),
+          );
+          await p
+            .locator(".selection")
+            .evaluate((el) => el.scrollIntoView({ block: "start" }));
+          await p.screenshot({
+            path: shot("training"),
+            animations: "disabled",
+          });
+          await click("keepButton");
+          assert.equal(
+            (await p.evaluate(() => events.at(-1))).action,
+            "keepButton",
+          );
+          await p.evaluate(() =>
+            receive({
+              ...state,
+              candidateButton: null,
+              buttons: [state.candidateButton],
+            }),
+          );
+          await click("wake");
+          assert.equal(await p.locator("#dialog").isVisible(), true);
+          await click("confirm");
+          assert.equal((await p.evaluate(() => events.at(-1))).action, "wake");
+          await p.evaluate(() => receive({ ...state, wakeArmed: true }));
+          await p
+            .locator(".selection")
+            .evaluate((el) => el.scrollIntoView({ block: "start" }));
+          await p.screenshot({
+            path: shot("voice-start"),
+            animations: "disabled",
+          });
+          await click("forgetButton");
+          await click("confirm");
+          assert.equal(
+            (await p.evaluate(() => events.at(-1))).bundle,
+            "demo.notes",
+          );
           await p.setViewportSize({ width: 960, height: 660 });
           await p.locator("[data-voice=enabled]").uncheck();
           await p.evaluate((f) => {
@@ -420,7 +482,7 @@ if (en) {
 <rect x="26" y="80" width="628" height="233" stroke="#141413" fill="#faf8f3"/>
 <path fill="#e8cf3a" stroke="#1b1d22" stroke-width="3" d="M291 177H355V162H368V174H381V186H394V198H381V210H368V222H355V207H291Z"/>
 <text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">${en ? "Drag Golos into Applications" : "Перетягніть Golos до Applications"}</text>
-<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 11</text></svg>`;
+<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 12</text></svg>`;
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs
