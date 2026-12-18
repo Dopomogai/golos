@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 7",
+  "candidate": "Golos 0.4.0 alpha 8",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -49,9 +49,9 @@
       "target": "setup",
       "status": "partial",
       "implementation": "native/src/app.rs",
-      "check": "--smoke-local, tests/screens.cjs, tests/icon.cjs",
-      "gap": "No TCC grants or live microphone in unattended tests.",
-      "added": "Clarity Portal tokens, Office navigation, shortcut pickers, pixel microphone and Dopomogai wordmark"
+      "check": "--smoke-local, --smoke-en, tests/screens.cjs in uk and en, tests/icon.cjs, installed language switch and macOS Accessibility and Input Monitoring list checks",
+      "gap": "Live microphone permission confirmed. Input Monitoring and Accessibility await user approval.",
+      "added": "Native permission requests, Finder fallback, independent UI language, Clarity Portal tokens, Office navigation, shortcut pickers, pixel microphone and Dopomogai wordmark"
     },
     {
       "source": "dictate/settings.py",
@@ -166,7 +166,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "b378c8b",
+  "runtimeCommit": "4a4b89b",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",

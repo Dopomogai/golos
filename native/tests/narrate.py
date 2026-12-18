@@ -13,7 +13,6 @@ import subprocess
 import tempfile
 
 native = Path(__file__).resolve().parents[1]
-out = native.parent / "dist" / "eleven"
 voice = "Xb7hH8MSUJpSbSDYk0k2"
 model = "eleven_flash_v2_5"
 
@@ -21,16 +20,19 @@ model = "eleven_flash_v2_5"
 def render():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generate", action="store_true")
+    parser.add_argument("--en", action="store_true")
     args = parser.parse_args()
+    lang = "en" if args.en else "uk"
+    out = native.parent / "dist" / ("eleven-en" if args.en else "eleven")
     key = os.environ.pop("ELEVENLABS_API_KEY", None)
     lines = json.loads(subprocess.check_output(
-        ["node", "tests/demo.cjs", "--script"], cwd=native, text=True))
+        ["node", "tests/demo.cjs", "--script"] + (["--en"] if args.en else []), cwd=native, text=True))
     pending = []
     for index, text in enumerate(lines):
         if not text:
             continue
         clip = out / f"line{index}.mp3"
-        fingerprint = hashlib.sha256((voice + model + text).encode()).hexdigest()
+        fingerprint = hashlib.sha256((voice + model + (lang if args.en else "") + text).encode()).hexdigest()
         stamp = clip.with_suffix(".sha256")
         if clip.exists() and stamp.exists() and stamp.read_text() == fingerprint:
             continue
@@ -58,7 +60,7 @@ def render():
         response = requests.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
             headers=headers, timeout=60, allow_redirects=False,
-            json={"text": text, "language_code": "uk", "model_id": model})
+            json={"text": text, "language_code": lang, "model_id": model})
         if response.status_code != 200 or not response.headers.get("Content-Type", "").startswith("audio/"):
             raise SystemExit(f"Speech generation stopped at {clip.name} (HTTP {response.status_code})")
         with tempfile.NamedTemporaryFile(dir=out) as tmp:

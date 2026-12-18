@@ -70,29 +70,37 @@ server.listen(0, "127.0.0.1", async () => {
         path: path.resolve("../dist/preview/site-" + width + ".png"),
         animations: "disabled",
       });
-      await p.evaluate(() => {
-        let v = document.querySelector("video");
-        v.muted = true;
-        v.textTracks[0].mode = "hidden";
-        v.load();
-        return v.play();
-      });
-      await p.waitForFunction(
-        () => {
-          const v = document.querySelector("video");
-          return v.currentTime > 0 && v.textTracks[0].cues?.length >= 10;
-        },
-        null,
-        { timeout: 6500 },
-      );
-      const seconds = await p.evaluate(() => {
-        const v = document.querySelector("video");
-        v.pause();
-        return v.duration;
-      });
-      assert.ok(seconds > 55 && seconds < 125);
-      assert.deepEqual(errors, []);
-      console.log(width, seconds, "s · playback + subtitles OK");
+      for (const language of ["en", "uk"]) {
+        await p.locator('[data-video="' + language + '"]').click();
+        assert.equal(await section.locator("video:visible").count(), 1);
+        assert.equal(
+          await section.locator("video:visible track").getAttribute("srclang"),
+          language,
+        );
+        await p.evaluate(() => {
+          let v = document.querySelector("video:not([hidden])");
+          v.muted = true;
+          v.textTracks[0].mode = "hidden";
+          v.load();
+          return v.play();
+        });
+        await p.waitForFunction(
+          () => {
+            const v = document.querySelector("video:not([hidden])");
+            return v.currentTime > 0 && v.textTracks[0].cues?.length >= 10;
+          },
+          null,
+          { timeout: 6500 },
+        );
+        const seconds = await p.evaluate(() => {
+          const v = document.querySelector("video:not([hidden])");
+          v.pause();
+          return v.duration;
+        });
+        assert.ok(seconds > 55 && seconds < 125);
+        assert.deepEqual(errors, []);
+        console.log(width, language, seconds, "s · playback + subtitles OK");
+      }
       await p.close();
     }
   } catch (e) {

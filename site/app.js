@@ -28,3 +28,17 @@ document.querySelectorAll("[data-example]").forEach((button) => {
     });
   });
 });
+
+const preview = document.querySelector("#rust-preview");
+preview?.querySelectorAll("[data-video]").forEach((button) => {
+  button.addEventListener("click", () => {
+    for (const option of preview.querySelectorAll("[data-video]")) {
+      option.classList.toggle("active", option === button);
+      option.setAttribute("aria-pressed", String(option === button));
+    }
+    for (const video of preview.querySelectorAll("video")) {
+      video.hidden = video.querySelector("track").srclang !== button.dataset.video;
+      if (video.hidden) video.pause();
+    }
+  });
+});

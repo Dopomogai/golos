@@ -170,23 +170,32 @@
       <div class="section-heading">
         <p class="kicker">Golos preview · demo</p>
         <h2 id="rust-title">Teach golos the names you use.</h2>
-        <p>Say “Tower seat” in a Ukrainian sentence. Review the spelling in your thread, then approve it for future dictation. When a Helium session grows long, golos starts a fresh one during a pause and keeps your dictionary.</p>
+        <p>Correct a name where you dictated it, or edit it in Thread if the app blocks access to the text. Review the change yourself or let Helium choose which words to remember.</p>
         <p class="preview-foot">Local testing on Apple silicon. The downloads below are still the current Mac beta.</p>
         <a class="text-link" href="#download">Get the current beta ↓</a>
       </div>
       <figure>
-        <video controls playsinline preload="none" poster="preview/thread.png" width="1280" height="720" aria-label="Ukrainian demonstration of the Golos preview">
+        <div class="segmented" role="group" aria-label="Video language">
+          <button class="active" data-video="en" aria-pressed="true">English</button>
+          <button data-video="uk" lang="uk" aria-pressed="false">Українська</button>
+        </div>
+        <video controls playsinline preload="none" poster="preview/thread-en.png" width="1280" height="720" aria-label="Golos demo in English">
+          <source src="preview/golos-en.mp4" type="video/mp4">
+          <track kind="captions" src="preview/en.vtt" srclang="en" label="English">
+          <a href="preview/golos-en.mp4">Watch in English</a>
+        </video>
+        <video hidden controls playsinline preload="none" poster="preview/thread.png" width="1280" height="720" aria-label="Демо Golos українською" lang="uk">
           <source src="preview/golos.mp4" type="video/mp4">
           <track kind="captions" src="preview/uk.vtt" srclang="uk" label="Українська">
           <a href="preview/golos.mp4">Watch the demo</a>
         </video>
-        <figcaption>Ukrainian · Synthetic speech by ElevenLabs and sample data</figcaption>
+        <figcaption>Synthetic speech by ElevenLabs and sample data</figcaption>
         <details>
           <summary>How the preview works</summary>
           <ol>
             <li>Drag Golos into Applications. Quit any other running copy of golos.</li>
-            <li>Allow Microphone, Accessibility and Input Monitoring. Choose a provider and save.</li>
-            <li>Hold <kbd>fn</kbd> in an editable field. Release to insert. Review corrections in the local thread.</li>
+            <li>Choose EN for English. In Get started, request Microphone, Accessibility and Input Monitoring, then confirm each in macOS. Choose a provider and save.</li>
+            <li>Hold <kbd>fn</kbd> in an editable field. Release to insert. Correct names in the same field or in Thread.</li>
           </ol>
         </details>
       </figure>
