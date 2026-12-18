@@ -25,6 +25,7 @@ pub enum Action {
     Toggle,
     Handsfree(Instant),
     Wake,
+    Space,
     Web(Value),
     Menu(isize),
 }
@@ -36,6 +37,7 @@ enum Work {
     Models,
 }
 enum Event {
+    Update(Result<(String, bool)>),
     Captured(Result<Vec<u8>>),
     Done(Box<Row>, Session),
     Models(Result<Vec<String>>),
@@ -104,7 +106,7 @@ fn worker(work: Receiver<Work>, send: Sender<Event>) {
                 });
             }
             Work::Run(job, mut row) => {
-                let test = matches!(row.status.as_str(), "test" | "private");
+                let test = matches!(row.status.as_str(), "test" | "private" | "retry");
                 let mut isolated = None;
                 let slot = if test { &mut isolated } else { &mut link };
                 let start = Instant::now();
@@ -193,6 +195,7 @@ struct App {
     phase: u8,
     hide: u64,
     last_check: u64,
+    was_listening: bool,
     last_active: u64,
     started: u64,
     watch: Option<Watch>,
@@ -242,6 +245,7 @@ pub fn start(state: State, smoke: bool) {
             phase: 0,
             hide: 0,
             last_check: 0,
+            was_listening: false,
             last_active: now(),
             started: now(),
             watch: None,
@@ -283,6 +287,15 @@ impl App {
         }
         let mut data = serde_json::to_value(&self.state).unwrap();
         data["permissions"] = mac::permissions();
+        data["parked"] = Value::Null;
+        data["listening"] = json!(mac::check(self.tap));
+        if !self.ui.smoke && std::env::args().any(|a| a == "--startup-status") {
+            let path = root().join("startup-status.json");
+            let flags = json!({"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"configured":self.state.ready,"listening":data["listening"]});
+            if !path.is_symlink() && fs::read(&path).ok() != serde_json::to_vec(&flags).ok() {
+                let _ = save(&path, &flags);
+            }
+        }
         data["local"] = json!(provider::local_models());
         data["models"] = json!(self.models);
         data["agy"] = json!(crate::find_bin("agy", "GOLOS_AGY").is_some());
@@ -389,9 +402,10 @@ impl App {
             }
             return;
         }
-        if row.provider == "helium" && self.cancelled {
+        if row.provider == "helium" && row.status != "retry" && self.cancelled {
             self.reset("reset", false);
-        } else if row.provider == "helium" && self.state.config.continuous {
+        } else if row.provider == "helium" && row.status != "retry" && self.state.config.continuous
+        {
             self.state.session = session;
             if row.error.is_empty() {
                 self.state.recent.clear();
@@ -447,6 +461,10 @@ impl App {
         }
         while let Ok(ev) = self.events.try_recv() {
             match ev {
+                Event::Update(result) => {
+                    let (text, newer) = result.unwrap_or_else(|msg| (msg, false));
+                    self.ui.js(&format!("releaseInfo({},{newer})", json!(text)));
+                }
                 Event::Captured(result) => self.captured(result),
                 Event::Done(r, s) => self.done(*r, s),
                 Event::Models(r) => match r {
@@ -498,6 +516,11 @@ impl App {
             self.last_check = t;
             if !self.ui.smoke && !mac::check(self.tap) && self.tap.is_null() {
                 self.tap = mac::tap()
+            }
+            let listening = mac::check(self.tap);
+            if !self.ui.smoke && listening != self.was_listening {
+                self.was_listening = listening;
+                self.sync();
             }
             if self.mic.is_none() && !self.busy && self.state.ready {
                 self.observe();
@@ -650,6 +673,10 @@ impl App {
             Mic::start(down)
         };
         if !self.private_next && self.state.config.provider == "helium" {
+            if self.state.config.per_app && self.state.switch_app(&target.bundle_id()) {
+                let _ = self.work.send(Work::Reset);
+                self.retry_after = 0;
+            }
             let _ = self.work.send(Work::Warm(self.state.session.clone()));
         }
         self.practice = target.pid == std::process::id() as i32;
@@ -746,7 +773,7 @@ impl App {
         self.phase = 3;
         self.cancelled = false;
         self.ui.label("•••", "Обробка");
-        let test = matches!(row.status.as_str(), "test" | "private");
+        let test = matches!(row.status.as_str(), "test" | "private" | "retry");
         let mut c = self.state.config.clone();
         if test {
             c.terms.clear();
@@ -806,6 +833,7 @@ impl App {
                     self.ui.label("●  ⌁", "Вільні руки")
                 }
             }
+            Action::Space => self.ui.space_changed(),
             Action::Abort | Action::Wake => {
                 if matches!(a, Action::Wake) {
                     self.invalidate_candidate();
@@ -848,7 +876,10 @@ impl App {
                         self.persist()
                     }
                 }
-                7 => open("https://github.com/Dopomogai/golos/releases"),
+                7 => {
+                    self.ui.open("settings");
+                    self.check_update()
+                }
                 8 => self.diagnostics()?,
                 10 if !self.busy && self.mic.is_none() => {
                     self.private_next = !self.private_next;
@@ -885,6 +916,12 @@ impl App {
             Action::Web(v) => self.web(v)?,
         }
         Ok(())
+    }
+    fn check_update(&self) {
+        let tx = self.capture_tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Event::Update(crate::updates::check()));
+        });
     }
     fn diagnostics(&self) -> Result<()> {
         let p = root().join("diagnostics.json");
@@ -927,7 +964,10 @@ impl App {
                 self.ui.animate(3, 0., false)
             }
             self.sync();
-            if !self.state.ready || self.probe.is_some() {
+            if !self.state.ready
+                || self.probe.is_some()
+                || (!self.ui.smoke && !mac::check(self.tap))
+            {
                 self.ui.open("setup")
             }
             return Ok(());
@@ -986,6 +1026,7 @@ impl App {
                     let old = &self.state.config;
                     if old.provider != config.provider
                         || old.continuous != config.continuous
+                        || old.per_app != config.per_app
                         || old.context != config.context
                         || old.screen != config.screen
                         || old.history != config.history
@@ -995,6 +1036,7 @@ impl App {
                         || old.terms != config.terms
                         || old.skills != config.skills
                     {
+                        self.state.forget_apps();
                         self.reset("reset", false);
                     }
                     mac::configure(&config.key, &config.handsfree);
@@ -1002,6 +1044,14 @@ impl App {
                 }
                 self.state.ready = true;
                 self.last_notice = "Збережено".into();
+            }
+            "updates" => {
+                self.check_update();
+                return Ok(());
+            }
+            "release" => {
+                open("https://github.com/Dopomogai/golos/releases/latest");
+                return Ok(());
             }
             "models" => {
                 let _ = self.work.send(Work::Models);
@@ -1067,7 +1117,13 @@ impl App {
             }
             "reset" => self.reset("reset", false),
             "compact" => self.reset("compact", true),
-            "refresh" => {}
+            "refresh" => {
+                if self.tap.is_null() {
+                    self.tap = mac::tap()
+                }
+                self.sync();
+                return Ok(());
+            }
             "permission" => {
                 if mac::request(v["kind"].as_str().unwrap_or("")) {
                     return Ok(());
@@ -1138,6 +1194,7 @@ impl App {
                 self.reset("reset", false);
             }
             "clear" => {
+                self.state.forget_apps();
                 self.watch = None;
                 self.reset("reset", false);
                 for r in &self.state.rows {

@@ -5,6 +5,7 @@ mod mac;
 mod provider;
 mod state;
 mod ui;
+mod updates;
 use state::*;
 use std::path::PathBuf;
 fn find_bin(name: &str, key: &str) -> Option<PathBuf> {
@@ -48,7 +49,20 @@ fn sample(name: String) -> Result<()> {
     Ok(())
 }
 fn main() {
-    if let Some(name) = std::env::args().nth(1).filter(|n| !n.starts_with("-psn")) {
+    if let Some(name) = std::env::args()
+        .nth(1)
+        .filter(|n| !n.starts_with("-psn") && n != "--startup-status")
+    {
+        if name == "--check-update" {
+            match updates::check() {
+                Ok((msg, _)) => println!("{msg}"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2)
+                }
+            }
+            return;
+        }
         if name == "--exercise-helium" {
             let mut s = State {
                 ready: true,

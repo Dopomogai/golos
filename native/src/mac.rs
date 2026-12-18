@@ -182,6 +182,16 @@ impl Target {
             title: String::new(),
         })
     }
+    pub fn bundle_id(&self) -> String {
+        unsafe {
+            let app: Id = msg_send![class!(NSRunningApplication),runningApplicationWithProcessIdentifier:self.pid];
+            if app.is_null() {
+                return String::new();
+            }
+            let id: *const NSString = msg_send![app, bundleIdentifier];
+            id.as_ref().map(|s| s.to_string()).unwrap_or_default()
+        }
+    }
     pub fn load_title(&mut self) {
         self.title = unsafe {
             self.field

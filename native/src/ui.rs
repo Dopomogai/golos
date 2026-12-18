@@ -52,6 +52,9 @@ extern "C-unwind" fn pulse(_: &AnyObject, _: Sel, _: Id) {
 extern "C-unwind" fn tick(_: &AnyObject, _: Sel, _: Id) {
     crate::app::tick()
 }
+extern "C-unwind" fn space(_: &AnyObject, _: Sel, _: Id) {
+    enqueue(Action::Space)
+}
 extern "C-unwind" fn wake(_: &AnyObject, _: Sel, _: Id) {
     enqueue(Action::Wake)
 }
@@ -196,6 +199,40 @@ unsafe fn menu_mark() -> Retained<AnyObject> {
     let _: () = msg_send![&*img,setTemplate:true];
     img
 }
+fn follow_screen<T: Copy + Eq + Default>(
+    old: T,
+    present: bool,
+    main: T,
+    previous: T,
+    pointer: T,
+    last_pointer: T,
+) -> T {
+    let none = T::default();
+    if !present || old == none {
+        return if pointer != none { pointer } else { main };
+    }
+    if main != previous && main != none {
+        main
+    } else if pointer != last_pointer && pointer != none {
+        pointer
+    } else {
+        old
+    }
+}
+fn wing_frame(frame: NSRect, left: NSRect, right: NSRect, corner: bool) -> NSRect {
+    let edge = left.origin.x + left.size.width;
+    let notch = !corner && left.size.width > 0. && right.size.width > 0. && right.origin.x > edge;
+    let width = 368. + if notch { right.origin.x - edge } else { 16. };
+    let x = if notch {
+        edge - 184.
+    } else if corner {
+        frame.origin.x + frame.size.width - width - 16.
+    } else {
+        frame.origin.x + (frame.size.width - width) / 2.
+    };
+    let y = frame.origin.y + if corner { 65. } else { frame.size.height - 32. };
+    rect(x, y, width, 32.)
+}
 pub struct Ui {
     app: Id,
     win: Id,
@@ -209,6 +246,11 @@ pub struct Ui {
     gap: f64,
     pub smoke: bool,
     reduced: bool,
+    last_frame: Option<NSRect>,
+    next_screen_check: u64,
+    last_main: Id,
+    last_pointer: Id,
+    selected: Id,
 }
 impl Ui {
     pub unsafe fn init(smoke: bool) -> Self {
@@ -218,6 +260,7 @@ impl Ui {
         cl.add_method(sel!(pulse:), pulse as extern "C-unwind" fn(_, _, _));
         cl.add_method(sel!(tick:), tick as extern "C-unwind" fn(_, _, _));
         cl.add_method(sel!(menu:), menu as extern "C-unwind" fn(_, _, _));
+        cl.add_method(sel!(space:), space as extern "C-unwind" fn(_, _, _));
         cl.add_method(sel!(wake:), wake as extern "C-unwind" fn(_, _, _));
         cl.add_method(
             sel!(userContentController:didReceiveScriptMessage:),
@@ -299,6 +342,7 @@ impl Ui {
             let _: () = msg_send![item,setMenu:menu];
             let ws: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
             let nc: Id = msg_send![ws, notificationCenter];
+            let _: () = msg_send![nc,addObserver:delegate, selector:sel!(space:), name:&*string("NSWorkspaceActiveSpaceDidChangeNotification"), object:null_mut::<AnyObject>()];
             for s in [
                 "NSWorkspaceDidWakeNotification",
                 "NSWorkspaceWillSleepNotification",
@@ -325,6 +369,11 @@ impl Ui {
             gap: 0.,
             smoke,
             reduced: false,
+            last_frame: None,
+            next_screen_check: 0,
+            last_main: null_mut(),
+            last_pointer: null_mut(),
+            selected: null_mut(),
         };
         ui.label("◉", "Golos · налаштування диктування");
         ui
@@ -390,6 +439,60 @@ impl Ui {
             }
         }
     }
+    // Observe displays only while the indicator is visible. A Space switch may
+    // leave the screen unchanged, so re-order the nonactivating panel as well.
+    pub fn space_changed(&mut self) {
+        self.last_frame = None;
+        self.next_screen_check = 0;
+    }
+    unsafe fn place(&mut self, corner: bool) {
+        let main: Id = msg_send![class!(NSScreen), mainScreen];
+        let point: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        let screens: Id = msg_send![class!(NSScreen), screens];
+        let n: usize = msg_send![screens, count];
+        let mut pointer: Id = null_mut();
+        let mut present = false;
+        for index in 0..n {
+            let item: Id = msg_send![screens,objectAtIndex:index];
+            let f: NSRect = msg_send![item, frame];
+            if point.x >= f.origin.x
+                && point.x < f.origin.x + f.size.width
+                && point.y >= f.origin.y
+                && point.y < f.origin.y + f.size.height
+            {
+                pointer = item;
+            }
+            present |= item == self.selected;
+        }
+        // The cached pointers are identity tokens only. Never message a stale display.
+        let screen = follow_screen(
+            self.selected,
+            present,
+            main,
+            self.last_main,
+            pointer,
+            self.last_pointer,
+        );
+        self.last_main = main;
+        self.last_pointer = pointer;
+        if screen.is_null() {
+            return;
+        }
+        self.selected = screen;
+        let frame: NSRect = msg_send![screen, frame];
+        let left: NSRect = msg_send![screen, auxiliaryTopLeftArea];
+        let right: NSRect = msg_send![screen, auxiliaryTopRightArea];
+        let next = wing_frame(frame, left, right, corner);
+        if self.last_frame == Some(next) {
+            return;
+        }
+        self.last_frame = Some(next);
+        self.gap = next.size.width - 368.;
+        let _: () = msg_send![self.panel,setFrame:next, display:true];
+        if !self.smoke {
+            let _: () = msg_send![self.panel, orderFrontRegardless];
+        }
+    }
     pub fn animate(&mut self, phase: u8, level: f64, corner: bool) {
         unsafe {
             if phase != self.phase {
@@ -397,36 +500,9 @@ impl Ui {
                 let ws: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
                 self.reduced = msg_send![ws, accessibilityDisplayShouldReduceMotion];
                 if self.phase == 0 && phase != 0 {
-                    let screen: Id = msg_send![class!(NSScreen), mainScreen];
-                    if screen.is_null() {
-                        return;
-                    }
-                    let frame: NSRect = msg_send![screen, frame];
-                    let l: NSRect = msg_send![screen, auxiliaryTopLeftArea];
-                    let r: NSRect = msg_send![screen, auxiliaryTopRightArea];
-                    let has = l.size.width > 0. && r.size.width > 0. && !corner;
-                    self.gap = if has {
-                        r.origin.x - l.origin.x - l.size.width
-                    } else {
-                        16.
-                    };
-                    let x = if has {
-                        l.origin.x + l.size.width - 184.
-                    } else if corner {
-                        frame.origin.x + frame.size.width - 400.
-                    } else {
-                        frame.origin.x + (frame.size.width - 368. - self.gap) / 2.
-                    };
-                    let y = if corner {
-                        frame.origin.y + 65.
-                    } else {
-                        frame.origin.y + frame.size.height - 32.
-                    };
-                    let _: () =
-                        msg_send![self.panel,setFrame:rect(x,y,368.+self.gap,32.), display:true];
-                    if !self.smoke {
-                        let _: () = msg_send![self.panel, orderFrontRegardless];
-                    }
+                    self.selected = null_mut();
+                    self.last_frame = None;
+                    self.next_screen_check = 0;
                     VIS.with_borrow_mut(|v| v.levels.fill(0.));
                 }
                 self.phase = phase;
@@ -435,6 +511,10 @@ impl Ui {
                 }
             }
             if phase > 0 {
+                if now() >= self.next_screen_check {
+                    self.place(corner);
+                    self.next_screen_check = now() + 75;
+                }
                 VIS.with_borrow_mut(|v| {
                     v.phase = phase;
                     v.age = now().saturating_sub(self.start) as f64 / 1000.;
@@ -483,7 +563,7 @@ pub fn launch_error(error: &str) {
     unsafe {
         let _: Id = msg_send![class!(NSApplication), sharedApplication];
         let alert = new(class!(NSAlert));
-        let _: () = msg_send![alert,setMessageText:&*string("Golos Rust")];
+        let _: () = msg_send![alert,setMessageText:&*string("Golos")];
         let _: () = msg_send![alert,setInformativeText:&*string(error)];
         let _: isize = msg_send![alert, runModal];
     }
@@ -528,4 +608,32 @@ fn demo_frames() {
         serde_json::to_vec(&frames).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn moves_between_spaces_and_displays() {
+    let empty = rect(0., 0., 0., 0.);
+    let external = rect(-1920., -200., 1920., 1080.);
+    assert_eq!(
+        wing_frame(external, empty, empty, false),
+        rect(-1152., 848., 384., 32.)
+    );
+    assert_eq!(
+        wing_frame(external, empty, empty, true),
+        rect(-400., -135., 384., 32.)
+    );
+    assert_eq!(
+        wing_frame(
+            rect(0., 0., 1536., 960.),
+            rect(0., 928., 675., 32.),
+            rect(861., 928., 675., 32.),
+            false
+        ),
+        rect(491., 928., 554., 32.)
+    );
+    assert_eq!(follow_screen(0, false, 1, 0, 2, 0), 2);
+    assert_eq!(follow_screen(2, true, 3, 1, 2, 2), 3);
+    assert_eq!(follow_screen(3, true, 3, 3, 2, 2), 3);
+    assert_eq!(follow_screen(3, true, 3, 3, 1, 2), 1);
+    assert_eq!(follow_screen(1, false, 2, 2, 0, 1), 2);
 }

@@ -672,7 +672,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 3</span>
+    <span id="version">0.4.0 · alpha 4</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -682,7 +682,9 @@
     <textarea id="edited" rows="4"></textarea>
     <div class="foot">
       <button data-a="cancel">Скасувати</button
-      ><button class="main" data-a="confirm">Підтвердити</button>
+      ><button class="main" id="confirmLabel" data-a="confirm">
+        Підтвердити
+      </button>
     </div>
   </dialog>
   <script>
@@ -878,7 +880,12 @@
           ? card(
               '<div class="between"><div class="row">' +
                 tag("● &nbsp;Helium Low", "ok") +
-                "<b>Поточний контекст</b></div>" +
+                "<b>" +
+                (c.per_app
+                  ? "Окремий тред · " +
+                    esc(state.active_app || "очікує диктування")
+                  : "Спільний тред") +
+                "</b></div>" +
                 btn("compact", "Стиснути", "ghost") +
                 "</div>" +
                 (size && used != null
@@ -999,10 +1006,26 @@
           ))
       );
     }
+    function keyStatus() {
+      const key = esc(keyNames[state.config.key]);
+      if (!state.permissions.ax)
+        return "Для " + key + " потрібна «Доступність»";
+      if (!state.listening)
+        return (
+          "Клавіша " +
+          key +
+          " не підключена. Перевірте дозволи й перезапустіть Golos."
+        );
+      if (!state.permissions.mic)
+        return "Клавіша " + key + " підключена. Дозвольте мікрофон.";
+      if (!state.ready)
+        return "Клавіша " + key + " підключена. Збережіть підключення.";
+      return "Клавіша " + key + " підключена";
+    }
     function setup() {
       let p = state.permissions;
       return (
-        title("Як почати", "Диктування на Mac") +
+        title("Як почати", keyStatus()) +
         hero() +
         card(keyPanel()) +
         card(
@@ -1026,7 +1049,7 @@
               ),
             )
             .join("") +
-            '<div class="between"><small>Після зміни дозволів перезапустіть Golos.</small>' +
+            '<div class="between"><small>Якщо fn запускає диктування macOS, виберіть іншу клавішу або змініть скорочення у параметрах клавіатури.</small>' +
             btn("refresh", "Перевірити", "ghost") +
             "</div>",
           "setup",
@@ -1205,7 +1228,11 @@
     }
     function settings() {
       return (
-        title("Налаштування", "Клавіші, контекст і приватність") +
+        title(
+          "Налаштування",
+          keyStatus(),
+          btn("updates", "Перевірити оновлення"),
+        ) +
         card(
           "<div><h2>Диктування</h2><small>Утримуйте клавішу й говоріть. Відпустіть для вставки.</small></div><kbd>" +
             esc(keyNames[c.key]) +
@@ -1243,11 +1270,16 @@
         ) +
         card(
           "<h2>Пам’ять Helium</h2>" +
-            toggle(
-              "continuous",
-              "Один тред",
-              "Контекст попередніх реплік доступний Helium між програмами.",
+            '<label>Контекст диктування<select id="scope" data-field="scope">' +
+            options(
+              {
+                shared: "Один тред для всіх програм",
+                app: "Окремий тред для кожної програми",
+                single: "Нова сесія для кожної фрази",
+              },
+              !c.continuous ? "single" : c.per_app ? "app" : "shared",
             ) +
+            '</select></label><p class="hint">В окремому режимі Golos відновлює контекст програми, де почато запис. Вкладки одного браузера мають спільний тред. Словник і навички спільні.</p>' +
             toggle(
               "handover",
               "Переносити недавній текст",
@@ -1310,6 +1342,8 @@
         .querySelector("button")
         .setAttribute("aria-label", "Змінити клавішу диктування");
       $("version").title = modes[state.config.mode][0];
+      $("status").querySelector("button").title =
+        keyStatus() + " · Змінити клавішу";
       $("page").innerHTML =
         (state.busy || state.notice
           ? '<div class="notice">' +
@@ -1337,6 +1371,7 @@
     function receive(data) {
       state = data;
       state.config.handsfree ??= "";
+      state.config.per_app ??= false;
       if (!dirty) {
         c = JSON.parse(JSON.stringify(data.config));
       }
@@ -1358,7 +1393,15 @@
       state.notice = "Перевірте імпорт і збережіть зміни.";
       render();
     }
+    function releaseInfo(message, newer) {
+      $("confirmLabel").textContent = newer ? "Відкрити реліз" : "Гаразд";
+      ask("Оновлення Golos", message, () => {
+        if (newer) send("release");
+      });
+    }
     function ask(title, detail, fn, initial) {
+      if (title !== "Оновлення Golos")
+        $("confirmLabel").textContent = "Підтвердити";
       $("question").textContent = title;
       $("detail").textContent = detail;
       $("edited").style.display = initial === undefined ? "none" : "block";
@@ -1379,6 +1422,12 @@
         if (k === "pairs") v = v.map((s) => s.split("→").map((s) => s.trim()));
       }
       if (["turns", "idle", "sensitivity"].includes(k)) v = Number(v);
+      if (k === "scope") {
+        c.continuous = v !== "single";
+        c.per_app = v === "app";
+        dirty = true;
+        return;
+      }
       c[k] = v;
       dirty = true;
       if (["key", "handsfree"].includes(k)) {
@@ -1433,6 +1482,10 @@
         if (!c.context) c.screen = false;
         dirty = false;
         send("save", { config: c });
+        return;
+      }
+      if (a === "updates") {
+        send("updates");
         return;
       }
       if (a === "credential") {

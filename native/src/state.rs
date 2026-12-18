@@ -56,6 +56,7 @@ pub struct Config {
     pub history: bool,
     pub retain: bool,
     pub continuous: bool,
+    pub per_app: bool,
     pub idle: u64,
     pub turns: u32,
     pub sensitivity: f32,
@@ -81,6 +82,7 @@ impl Default for Config {
             history: true,
             retain: false,
             continuous: true,
+            per_app: false,
             idle: 90,
             turns: 12,
             sensitivity: 1.,
@@ -189,8 +191,17 @@ pub struct Suggestion {
     pub applied: bool,
 }
 #[derive(Serialize, Deserialize, Default)]
+pub(crate) struct SavedThread {
+    scope: String,
+    session: Session,
+    recent: Vec<String>,
+    last_turn: u64,
+}
+#[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct State {
+    pub active_app: String,
+    pub(crate) parked: Vec<SavedThread>,
     pub config: Config,
     pub session: Session,
     pub rows: Vec<Row>,
@@ -202,6 +213,40 @@ pub struct State {
     pub review: Vec<[String; 2]>,
 }
 impl State {
+    // Only the active app owns an ACP worker. Park opaque resume IDs and
+    // explicitly enabled handover snippets, never a process per application.
+    pub fn switch_app(&mut self, bundle: &str) -> bool {
+        if !self.config.per_app
+            || !self.config.continuous
+            || self.config.provider != "helium"
+            || (!bundle.is_empty() && self.active_app == bundle)
+        {
+            return false;
+        }
+        let next = self
+            .parked
+            .iter()
+            .position(|t| t.scope == bundle && !bundle.is_empty())
+            .map(|i| self.parked.remove(i))
+            .unwrap_or_default();
+        let prev = SavedThread {
+            scope: std::mem::replace(&mut self.active_app, bundle.to_owned()),
+            session: std::mem::replace(&mut self.session, next.session),
+            recent: std::mem::replace(&mut self.recent, next.recent),
+            last_turn: std::mem::replace(&mut self.last_turn, next.last_turn),
+        };
+        if !prev.scope.is_empty() && (!prev.session.id.is_empty() || !prev.recent.is_empty()) {
+            self.parked.push(prev);
+            if self.parked.len() > 31 {
+                self.parked.remove(0);
+            }
+        }
+        true
+    }
+    pub fn forget_apps(&mut self) {
+        self.parked.clear();
+        self.active_app.clear();
+    }
     pub fn daily_review(&mut self, t: u64) -> bool {
         if !self.config.history
             || self.config.learn == "off"
@@ -474,4 +519,31 @@ fn review_limits_and_defers_ambiguity() {
     assert_eq!(state.review[0][0], "name7");
     assert!(!state.daily_review(100_000_001));
     assert!(state.config.pairs.is_empty());
+}
+
+#[test]
+fn scoped_sessions_survive_restart_without_crossing_app_boundaries() {
+    let mut s = State::default();
+    assert!(!s.switch_app("com.app.a"));
+    s.config.per_app = true;
+    assert!(s.switch_app("com.app.a"));
+    s.session.id = "first".into();
+    s.recent.push("a".into());
+    assert!(!s.switch_app("com.app.a"));
+    assert!(s.switch_app("com.app.b"));
+    assert!(s.session.id.is_empty() && s.recent.is_empty());
+    s.session.id = "second".into();
+    let mut s: State = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    assert!(s.switch_app("com.app.a"));
+    assert_eq!(s.session.id, "first");
+    assert_eq!(s.recent, ["a"]);
+    assert!(s.switch_app(""));
+    s.session.id = "unknown".into();
+    assert!(s.switch_app(""));
+    assert!(s.session.id.is_empty());
+    s.forget_apps();
+    assert!(s.switch_app("com.app.a"));
+    assert!(s.session.id.is_empty() && s.recent.is_empty());
+    let old: Config = serde_json::from_str(r#"{"continuous":true}"#).unwrap();
+    assert!(!old.per_app);
 }

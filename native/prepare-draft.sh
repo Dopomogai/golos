@@ -7,7 +7,7 @@ out="${2:?Provide a new absolute directory for the draft}"
 [[ "$source_dir" == /* && "$out" == /* && -d "$source_dir" && ! -L "$source_dir" ]]
 version=$(awk -F '"' '/^version = "/ {print $2;exit}' Cargo.toml)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
-dmg="Golos-Rust-$version-arm64.dmg"
+dmg="Golos-$version-arm64.dmg"
 for item in "$dmg" "$dmg.sha256"; do
   [[ -f "$source_dir/$item" && ! -L "$source_dir/$item" ]]
 done
@@ -28,7 +28,7 @@ install -m 644 ../LICENSE "$out/LICENSE.txt"
   hdiutil verify "$dmg" >/dev/null
 )
 cat > "$out/RELEASE-NOTES.md" <<NOTES
-# Golos Rust $version · Apple silicon · macOS 13+
+# Golos $version · Apple silicon · macOS 13+
 
 [Latest public release](https://github.com/Dopomogai/golos/releases/latest) · [Golos](https://golos.dopomogai.com/)
 

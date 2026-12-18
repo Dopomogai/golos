@@ -6,8 +6,8 @@ export MACOSX_DEPLOYMENT_TARGET=13.0
 out="${1:-$PWD/../dist}"
 case "$out" in /*) ;; *) echo "Use an absolute output path" >&2; exit 1;; esac
 mkdir -p "$out"
-app="$out/Golos Rust.app"
-dmg="$out/Golos-Rust-0.4.0-alpha.3-arm64.dmg"
+app="$out/Golos.app"
+dmg="$out/Golos-0.4.0-alpha.4-arm64.dmg"
 for p in "$app" "$dmg" "$dmg.sha256"; do
   if [[ -e "$p" || -L "$p" ]]; then echo "Choose a new output folder. Already present: $p" >&2; exit 1; fi
 done
@@ -15,7 +15,7 @@ done
 cargo build --release --locked
 plutil -lint Info.plist
 scratch=$(mktemp -d)
-root="$scratch/Golos Rust.app/Contents"
+root="$scratch/Golos.app/Contents"
 mkdir -p "$root/MacOS" "$root/Resources" "$scratch/mount"
 install -m 755 target/release/golos "$root/MacOS/golos"
 install -m 644 Info.plist "$root/"
@@ -33,19 +33,19 @@ icon_size = 128
 text_size = 13
 show_status_bar = False
 show_toolbar = False
-icon_locations = {"Golos Rust.app": (160,185), "Applications": (520,185)}
+icon_locations = {"Golos.app": (160,185), "Applications": (520,185)}
 PY
-"${DMGBUILD:-dmgbuild}" -s "$scratch/layout.py" -D app="$scratch/Golos Rust.app" -D bg="$PWD/../dist/preview/background.png" "Golos Rust" "$scratch/preview.dmg"
+"${DMGBUILD:-dmgbuild}" -s "$scratch/layout.py" -D app="$scratch/Golos.app" -D bg="$PWD/../dist/preview/background.png" "Golos" "$scratch/preview.dmg"
 hdiutil verify "$scratch/preview.dmg" >/dev/null
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$scratch/mount" "$scratch/preview.dmg"
 trap 'hdiutil detach "$scratch/mount"' EXIT
-mounted="$scratch/mount/Golos Rust.app/Contents"
+mounted="$scratch/mount/Golos.app/Contents"
 cmp "$mounted/MacOS/golos" "$root/MacOS/golos"
 [[ "$(readlink "$scratch/mount/Applications")" = /Applications ]]
 [[ -f "$scratch/mount/.DS_Store" ]]
 "$mounted/MacOS/golos" --smoke
 hdiutil detach "$scratch/mount"
 trap - EXIT
-mv -n "$scratch/Golos Rust.app" "$app"
+mv -n "$scratch/Golos.app" "$app"
 mv -n "$scratch/preview.dmg" "$dmg"
 (cd "$out"; shasum -a 256 "$(basename "$dmg")" | tee "$(basename "$dmg").sha256")

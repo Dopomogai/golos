@@ -8,7 +8,9 @@ const out = path.resolve("../dist/preview"),
   { turns } = require("./acp-sample.json");
 const shot = (p) => path.join(out, p + ".png");
 const fixture = {
-  permissions: { mic: true, keys: true, ax: false, screen: false },
+  ready: true,
+  listening: true,
+  permissions: { mic: true, keys: true, ax: true, screen: false },
   agy: true,
   whisper: true,
   local: ["Models/ggml-base.bin"],
@@ -165,6 +167,13 @@ const fixture = {
       ),
     );
     await p.evaluate((f) => receive(f), fixture);
+    await p.evaluate((f) => {
+      f.listening = false;
+      receive(f);
+      go("setup");
+    }, fixture);
+    assert(await p.getByText(/не підключена/).count());
+    await p.evaluate((f) => receive(f), fixture);
     await click("skills");
     await p.locator('[data-id="exact"]').click();
     await click("save");
@@ -191,6 +200,13 @@ const fixture = {
     ])
       await p.locator('[data-id="' + id + '"]').click();
     await click("settings");
+    await p.selectOption("#scope", "app");
+    await p.setViewportSize({ width: 960, height: 660 });
+    await p
+      .locator("#scope")
+      .evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await p.mouse.move(1, 1);
+    await p.screenshot({ path: shot("memory"), animations: "disabled" });
     await p.selectOption("#key", "ca:k");
     await p.selectOption("#handsfree", "ca:k");
     await click("save");
@@ -200,6 +216,13 @@ const fixture = {
     await click("save");
     const saved = (await p.evaluate(() => events.at(-1))).config;
     assert.equal(saved.key, "ca:k");
+    assert(saved.per_app && saved.continuous && !("scope" in saved));
+    await p.selectOption("#scope", "single");
+    await click("save");
+    assert(!(await p.evaluate(() => events.at(-1))).config.continuous);
+    await p.evaluate(() => releaseInfo("test", true));
+    await click("confirm");
+    assert.equal((await p.evaluate(() => events.at(-1))).action, "release");
     assert.equal(saved.handsfree, "f13");
     await click("dictionary");
     assert.ok(await p.getByText(/Виправлено в треді/).count());
@@ -218,8 +241,8 @@ const fixture = {
 <rect width="680" height="430" fill="#f4f1ea"/><rect width="680" height="50" fill="#2f3a8f"/>${logo}
 <rect x="26" y="80" width="628" height="233" stroke="#141413" fill="#faf8f3"/>
 <path fill="#e8cf3a" stroke="#1b1d22" stroke-width="3" d="M291 177H355V162H368V174H381V186H394V198H381V210H368V222H355V207H291Z"/>
-<text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">Перетягніть Golos Rust до Applications</text>
-<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 3</text></svg>`;
+<text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">Перетягніть Golos до Applications</text>
+<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 4</text></svg>`;
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs
@@ -231,7 +254,7 @@ const fixture = {
           "beforeend",
           '<style>img,.folder,b,aside{position:absolute}b{font:500 13px Helvetica;top:259px;text-align:center;width:145px;color:#15191e}.folder{left:456px;top:145px;width:128px;height:88px;border-radius:10px;background:linear-gradient(#a3efff,#47b3f1);box-shadow:inset 0 3px #c2f4ff;color:#1685c2;font:600 52px/88px Helvetica;text-align:center}.folder:before{content:"";position:absolute;top:-11px;background:#58c7ef;border-radius:6px 10px 0 0;left:0;width:55px;height:15px;z-index:-1}aside{top:17px;right:22px;font:600 11px Helvetica;letter-spacing:1px;color:#e8cf3a}</style><img style="left:96px;top:121px" width="128" src="data:image/png;base64,' +
             icon +
-            '"><div class="folder">A</div><b style="left:87px">Golos Rust</b><b style="left:447px">Applications</b><aside>DEMO</aside>',
+            '"><div class="folder">A</div><b style="left:87px">Golos</b><b style="left:447px">Applications</b><aside>DEMO</aside>',
         ),
       icon,
     );
