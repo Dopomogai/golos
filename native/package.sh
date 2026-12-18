@@ -7,7 +7,7 @@ out="${1:-$PWD/../dist}"
 case "$out" in /*) ;; *) echo "Use an absolute output path" >&2; exit 1;; esac
 mkdir -p "$out"
 app="$out/Golos Rust.app"
-dmg="$out/Golos-Rust-0.4.0-alpha.2-arm64.dmg"
+dmg="$out/Golos-Rust-0.4.0-alpha.3-arm64.dmg"
 for p in "$app" "$dmg" "$dmg.sha256"; do
   if [[ -e "$p" || -L "$p" ]]; then echo "Choose a new output folder. Already present: $p" >&2; exit 1; fi
 done
@@ -19,11 +19,10 @@ root="$scratch/Golos Rust.app/Contents"
 mkdir -p "$root/MacOS" "$root/Resources" "$scratch/mount"
 install -m 755 target/release/golos "$root/MacOS/golos"
 install -m 644 Info.plist "$root/"
-if [[ ! -f ../dist/preview/golos.icns ]]; then node tests/icon.cjs; fi
+node tests/icon.cjs
 install -m 644 ../dist/preview/golos.icns "$root/Resources/"
-install -m 644 ui/fonts/OFL-*.txt "$root/Resources/"
 "$root/MacOS/golos" --smoke
-if [[ ! -e ../dist/preview/background.png ]]; then node tests/screens.cjs; fi
+node tests/screens.cjs
 cat > "$scratch/layout.py" <<'PY'
 format = "UDZO"
 files = [defines["app"]]

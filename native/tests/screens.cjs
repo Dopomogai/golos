@@ -86,7 +86,9 @@ const fixture = {
         },
       };
     });
-    await p.goto(pathToFileURL(path.resolve("ui/index.html")).href);
+    await p.goto(
+      pathToFileURL(path.resolve(process.env.GOLOS_UI || "ui/index.html")).href,
+    );
     await p.evaluate((f) => {
       demo = true;
       receive(f);
@@ -116,10 +118,53 @@ const fixture = {
           true,
           name + " layout " + width,
         );
+        const ui = await p.evaluate(() => {
+          const css = (selector) =>
+            getComputedStyle(document.querySelector(selector));
+          return [
+            css("body").backgroundColor,
+            css(".topbar").backgroundColor,
+            css("nav .active").borderRadius,
+            document.querySelectorAll(".route i.on").length,
+            [...document.images].every((i) => i.naturalWidth > 0),
+            document.body.scrollWidth <= innerWidth &&
+              document.body.scrollHeight <= innerHeight,
+            !document.getElementById("actions").children.length ||
+              document.querySelector("main").getBoundingClientRect().bottom <=
+                document.querySelector("#actions").getBoundingClientRect().top,
+          ];
+        });
+        assert.deepEqual(
+          ui,
+          [
+            "rgb(244, 241, 234)",
+            "rgb(47, 58, 143)",
+            "0px",
+            1,
+            true,
+            true,
+            true,
+          ],
+          name + " portal and office styles",
+        );
         if (width === 960)
           await p.screenshot({ path: shot(name), animations: "disabled" });
       }
     }
+    await p.evaluate((f) => {
+      f.config.provider = "local";
+      f.config.key = "command";
+      receive(f);
+      go("setup");
+    }, fixture);
+    assert(
+      await p.evaluate(() =>
+        [...document.querySelectorAll(".topbar,.menu,.hero,.status")].every(
+          (n) => n.scrollWidth <= n.clientWidth,
+        ),
+      ),
+    );
+    await p.evaluate((f) => receive(f), fixture);
     await click("skills");
     await p.locator('[data-id="exact"]').click();
     await click("save");
@@ -163,16 +208,18 @@ const fixture = {
       "6 screens x 2 viewports, 6 providers, edit, approve and save OK",
     );
     p = await browser.newPage({ viewport: { width: 680, height: 430 } });
-    const background = fs
-      .readFileSync("../assets/dmg-background.svg", "utf8")
+    const logo = fs
+      .readFileSync("ui/wordmark-on-dark.svg", "utf8")
       .replace(
-        "Drag golos to Applications",
-        "Перетягніть Golos Rust до Applications",
-      )
-      .replace(
-        "macOS 13+  ·  right-click → Open on first launch",
-        "macOS 13+   ·   Apple silicon   ·   локальна збірка",
+        'width="1220" height="180"',
+        'x="279" y="16" width="122" height="18"',
       );
+    const background = `<svg width="680" height="430" xmlns="http://www.w3.org/2000/svg">
+<rect width="680" height="430" fill="#f4f1ea"/><rect width="680" height="50" fill="#2f3a8f"/>${logo}
+<rect x="26" y="80" width="628" height="233" stroke="#141413" fill="#faf8f3"/>
+<path fill="#e8cf3a" stroke="#1b1d22" stroke-width="3" d="M291 177H355V162H368V174H381V186H394V198H381V210H368V222H355V207H291Z"/>
+<text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">Перетягніть Golos Rust до Applications</text>
+<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 3</text></svg>`;
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs
@@ -182,7 +229,7 @@ const fixture = {
       (icon) =>
         document.body.insertAdjacentHTML(
           "beforeend",
-          '<style>img,.folder,b,aside{position:absolute}b{font:500 13px Helvetica;top:259px;text-align:center;width:145px;color:#15191e}.folder{left:456px;top:145px;width:128px;height:88px;border-radius:10px;background:linear-gradient(#a3efff,#47b3f1);box-shadow:inset 0 3px #c2f4ff;color:#1685c2;font:600 52px/88px Helvetica;text-align:center}.folder:before{content:"";position:absolute;top:-11px;background:#58c7ef;border-radius:6px 10px 0 0;left:0;width:55px;height:15px;z-index:-1}aside{top:25px;right:30px;font:600 11px Helvetica;letter-spacing:1px;color:#adc1cd}</style><img style="left:96px;top:121px" width="128" src="data:image/png;base64,' +
+          '<style>img,.folder,b,aside{position:absolute}b{font:500 13px Helvetica;top:259px;text-align:center;width:145px;color:#15191e}.folder{left:456px;top:145px;width:128px;height:88px;border-radius:10px;background:linear-gradient(#a3efff,#47b3f1);box-shadow:inset 0 3px #c2f4ff;color:#1685c2;font:600 52px/88px Helvetica;text-align:center}.folder:before{content:"";position:absolute;top:-11px;background:#58c7ef;border-radius:6px 10px 0 0;left:0;width:55px;height:15px;z-index:-1}aside{top:17px;right:22px;font:600 11px Helvetica;letter-spacing:1px;color:#e8cf3a}</style><img style="left:96px;top:121px" width="128" src="data:image/png;base64,' +
             icon +
             '"><div class="folder">A</div><b style="left:87px">Golos Rust</b><b style="left:447px">Applications</b><aside>DEMO</aside>',
         ),

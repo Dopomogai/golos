@@ -108,16 +108,16 @@ fn bar(v: &Wings, i: usize) -> (f64, f64, f64, f64, f64) {
     match v.phase {
         1 | 2 => (
             3. + (v.levels[i] * 29.).min(29.),
-            1.,
-            0.24 + t * 0.4,
-            0.17,
+            232. / 255.,
+            207. / 255.,
+            58. / 255.,
             (1. - 0.63 * t) * fade,
         ),
         3 if a < 0.18 => (
             (3. + (v.levels[i] * 29.).min(29.)) * (1. - (a / 0.18 + t - 1.).max(0.) * 4.).max(0.),
-            1.,
-            0.36,
-            0.17,
+            232. / 255.,
+            207. / 255.,
+            58. / 255.,
             fade,
         ),
         3 => (
@@ -146,7 +146,7 @@ fn bar(v: &Wings, i: usize) -> (f64, f64, f64, f64, f64) {
 unsafe fn fill(frame: NSRect, r: f64, g: f64, b: f64, a: f64) {
     let c: Id = msg_send![class!(NSColor),colorWithSRGBRed:r, green:g, blue:b, alpha:a];
     let _: () = msg_send![c, setFill];
-    let p: Id = msg_send![class!(NSBezierPath),bezierPathWithRoundedRect:frame, xRadius:2.0f64, yRadius:2.0f64];
+    let p: Id = msg_send![class!(NSBezierPath),bezierPathWithRect:frame];
     let _: () = msg_send![p, fill];
 }
 extern "C-unwind" fn draw(_: &AnyObject, _: Sel, _: NSRect) {
@@ -169,7 +169,7 @@ extern "C-unwind" fn draw(_: &AnyObject, _: Sel, _: NSRect) {
         }
     })
 }
-// A monochrome companion to the 16 rays in the application icon.
+// The pixel microphone as a monochrome 19 pt menu bar template.
 // AppKit tints template images on both light and dark menu bars.
 unsafe fn menu_mark() -> Retained<AnyObject> {
     let alloc: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
@@ -177,18 +177,21 @@ unsafe fn menu_mark() -> Retained<AnyObject> {
     let _: () = msg_send![&*img, lockFocus];
     let ink: Id = msg_send![class!(NSColor), blackColor];
     let _: () = msg_send![ink, set];
-    let center: Id = msg_send![class!(NSBezierPath),bezierPathWithOvalInRect:rect(6.8,6.8,5.4,5.4)];
-    let _: () = msg_send![center, fill];
-    let rays: Id = msg_send![class!(NSBezierPath), bezierPath];
-    let _: () = msg_send![rays,setLineWidth:1.45f64];
-    let _: () = msg_send![rays,setLineCapStyle:1isize];
-    for i in 0..16 {
-        let (y, x) = (std::f64::consts::TAU * i as f64 / 16.).sin_cos();
-        let point = |r: f64| NSPoint::new(9.5 + x * r, 9.5 + y * r);
-        let _: () = msg_send![rays,moveToPoint:point(4.8)];
-        let _: () = msg_send![rays,lineToPoint:point(if i%2==0 {8.} else {6.3})];
+    for (x, y, w, h) in [
+        (7., 7., 5., 10.),
+        (6., 8., 7., 8.),
+        (3., 7., 2., 5.),
+        (14., 7., 2., 5.),
+        (4., 6., 2., 2.),
+        (13., 6., 2., 2.),
+        (5., 4., 9., 2.),
+        (9., 2., 1., 3.),
+        (6., 1., 7., 1.),
+        (1., 9., 1., 4.),
+        (17., 9., 1., 4.),
+    ] {
+        let _: () = msg_send![class!(NSBezierPath),fillRect:rect(x,y,w,h)];
     }
-    let _: () = msg_send![rays, stroke];
     let _: () = msg_send![&*img, unlockFocus];
     let _: () = msg_send![&*img,setTemplate:true];
     img

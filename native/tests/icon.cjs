@@ -41,8 +41,9 @@ const { chromium } = require("playwright-core"),
           const pixel = (x, y) => ctx.getImageData(x, y, 1, 1).data;
           const c = width / 2;
           return (
-            pixel(c, c)[2] > 200 &&
-            pixel(c, c)[0] > 120 &&
+            pixel(c, c)[0] > 160 &&
+            pixel(c, c)[1] > 145 &&
+            pixel(c, c)[2] < 125 &&
             [
               pixel(0, c),
               pixel(width - 1, c),
