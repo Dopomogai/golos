@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos Rust preview",
+  "candidate": "Golos Rust 0.4.0 alpha 2",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -11,8 +11,9 @@
       "target": "mac/events",
       "status": "partial",
       "implementation": "native/src/mac.rs",
-      "check": "hotkey_dispatch_without_global_events, --exercise-local, --exercise-helium",
-      "gap": "Detached events only. Double-tap lock and monitor fallback are not ported."
+      "check": "hotkey_dispatch_without_global_events, --exercise-local, --exercise-helium, --bench-timer, --bench-trigger",
+      "gap": "Detached events only. Double-tap lock and monitor fallback are not ported.",
+      "added": "right Ctrl, F13–F15, Ctrl+Option or Ctrl+Shift with physical US letter, independent hands-free shortcut"
     },
     {
       "source": "dictate/bubble.py",
@@ -47,8 +48,9 @@
       "target": "setup",
       "status": "partial",
       "implementation": "native/src/app.rs",
-      "check": "--smoke-local, tests/screens.cjs",
-      "gap": "No TCC grants or live microphone in unattended tests."
+      "check": "--smoke-local, tests/screens.cjs, tests/icon.cjs",
+      "gap": "No TCC grants or live microphone in unattended tests.",
+      "added": "site v2 colors and fonts, shortcut pickers, 16-ray Golos icon"
     },
     {
       "source": "dictate/settings.py",
@@ -75,7 +77,8 @@
       "status": "partial",
       "implementation": "native/src/app.rs",
       "check": "--exercise-local, tests/screens.cjs",
-      "gap": "Retained-audio retry needs a manual recording."
+      "gap": "Retained-audio retry needs a manual recording.",
+      "added": "trigger dispatch time and first mic buffer time, source of correction"
     },
     {
       "source": "dictate_core/formatter.py",
@@ -110,8 +113,9 @@
       "target": "learn",
       "status": "partial",
       "implementation": "native/src/state.rs",
-      "check": "learn_only_stable_distinct, review_limits_and_defers_ambiguity, live_idle_memory",
-      "gap": "Local reviewer only. External AX editing not exercised."
+      "check": "learn_only_stable_distinct, review_limits_and_defers_ambiguity, live_idle_memory, tests/screens.cjs",
+      "gap": "Local reviewer only. External AX editing not exercised.",
+      "added": "manual or observed source and app of latest example"
     },
     {
       "source": "dictate_core/dictionary.py",
@@ -159,5 +163,5 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "f0fa913"
+  "runtimeCommit": "ad8b50a"
 }
