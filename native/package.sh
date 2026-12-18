@@ -1,5 +1,6 @@
 #!/bin/bash
-# Produce a local preview. No network provider or signing identity is required.
+# Local preview only. Set GOLOS_DEVELOPMENT_IDENTITY only for an approved
+# local signing run. Keep the same Apple Development identity between updates.
 set -euo pipefail
 cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=13.0
@@ -7,7 +8,7 @@ out="${1:-$PWD/../dist}"
 case "$out" in /*) ;; *) echo "Use an absolute output path" >&2; exit 1;; esac
 mkdir -p "$out"
 app="$out/Golos.app"
-dmg="$out/Golos-0.4.0-alpha.8-arm64.dmg"
+dmg="$out/Golos-0.4.0-alpha.9-arm64.dmg"
 for p in "$app" "$dmg" "$dmg.sha256"; do
   if [[ -e "$p" || -L "$p" ]]; then echo "Choose a new output folder. Already present: $p" >&2; exit 1; fi
 done
@@ -27,6 +28,25 @@ for language in uk en; do
 done
 node tests/icon.cjs
 install -m 644 ../dist/preview/golos.icns "$root/Resources/"
+# Sign the entire assembled bundle, including Info.plist and the resources.
+# A linker-only signature ties privacy grants to a single executable hash.
+identity="${GOLOS_DEVELOPMENT_IDENTITY:-}"
+verify_bundle() {
+  local bundle="$1" detail
+  codesign --verify --strict "$bundle"
+  detail=$(codesign -dv --verbose=4 "$bundle" 2>&1)
+  grep -q '^Identifier=com.dopomogai.golos.rust$' <<<"$detail"
+  grep -q '^Authority=Apple Development:' <<<"$detail"
+  grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$' <<<"$detail"
+  codesign -d -r- "$bundle" 2>&1 | grep -q '^designated => identifier "com.dopomogai.golos.rust" and anchor apple'
+}
+if [[ -n "$identity" ]]; then
+  [[ "$identity" =~ ^[a-fA-F0-9]{40}$ ]] || { echo 'Use the fingerprint of an approved Apple Development identity.' >&2; exit 1; }
+  codesign --force --sign "$identity" --timestamp=none "$scratch/Golos.app"
+  verify_bundle "$scratch/Golos.app"
+else
+  echo 'Unsigned preview. Do not install over a trusted build. macOS permissions will not carry over.' >&2
+fi
 "$root/MacOS/golos" --smoke
 "$root/MacOS/golos" --smoke-en
 node tests/screens.cjs
@@ -49,6 +69,7 @@ hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$scratch/mount" "$sc
 trap 'hdiutil detach "$scratch/mount"' EXIT
 mounted="$scratch/mount/Golos.app/Contents"
 cmp "$mounted/MacOS/golos" "$root/MacOS/golos"
+if [[ -n "$identity" ]]; then verify_bundle "$scratch/mount/Golos.app"; fi
 [[ "$(readlink "$scratch/mount/Applications")" = /Applications ]]
 [[ -f "$scratch/mount/.DS_Store" ]]
 "$mounted/MacOS/golos" --smoke

@@ -53,6 +53,7 @@ extern "C" {
     fn CFArrayGetCount(x: Ptr) -> isize;
     fn CFArrayGetValueAtIndex(x: Ptr, i: isize) -> Ptr;
     fn CFRunLoopGetMain() -> Ptr;
+    fn CFMachPortInvalidate(port: Ptr);
     fn CFMachPortCreateRunLoopSource(alloc: Ptr, tap: Ptr, order: isize) -> Ptr;
     fn CFRunLoopAddSource(loop_: Ptr, source: Ptr, mode: Ptr);
     static kCFRunLoopCommonModes: Ptr;
@@ -121,6 +122,12 @@ pub fn current() -> (i32, String) {
 pub fn trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
+// AVCaptureDevice calls back on a background queue. Only the main thread
+// may update the WebKit view or install an event tap.
+static MIC_CHANGED: AtomicBool = AtomicBool::new(false);
+pub fn mic_changed() -> bool {
+    MIC_CHANGED.swap(false, Ordering::AcqRel)
+}
 pub fn request(kind: &str) -> bool {
     unsafe {
         match kind {
@@ -137,7 +144,9 @@ pub fn request(kind: &str) -> bool {
                 let status: isize =
                     msg_send![class!(AVCaptureDevice),authorizationStatusForMediaType:&*media];
                 if status == 0 {
-                    let cb = block2::RcBlock::new(move |_granted: objc2::runtime::Bool| {});
+                    let cb = block2::RcBlock::new(move |_granted: objc2::runtime::Bool| {
+                        MIC_CHANGED.store(true, Ordering::Release);
+                    });
                     let _: () = msg_send![class!(AVCaptureDevice),requestAccessForMediaType:&*media, completionHandler:&*cb];
                     return true;
                 }
@@ -550,6 +559,24 @@ pub fn tap() -> Ptr {
         }
         t
     }
+}
+// A revoked or invalidated port must not prevent registration after regrant.
+pub fn refresh_tap(t: &mut Ptr, allowed: bool) -> bool {
+    if allowed && check(*t) {
+        return true;
+    }
+    if !t.is_null() {
+        let old = std::mem::replace(t, null_mut());
+        unsafe {
+            CFMachPortInvalidate(old);
+            CFRelease(old);
+        }
+        reset();
+    }
+    if allowed {
+        *t = tap();
+    }
+    check(*t)
 }
 pub fn check(t: Ptr) -> bool {
     unsafe {

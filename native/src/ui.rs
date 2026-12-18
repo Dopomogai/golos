@@ -58,8 +58,10 @@ extern "C-unwind" fn space(_: &AnyObject, _: Sel, _: Id) {
 extern "C-unwind" fn wake(_: &AnyObject, _: Sel, _: Id) {
     enqueue(Action::Wake)
 }
-// Finder sends a reopen Apple event to a running menu-bar app. Its
-// borderless meter may count as a visible window, so always raise the editor.
+extern "C-unwind" fn active(_: &AnyObject, _: Sel, _: Id) {
+    enqueue(Action::Recheck)
+}
+// Raise the editor even if Finder considers the meter a visible window.
 extern "C-unwind" fn reopen(_: &AnyObject, _: Sel, _: Id, _: Bool) -> Bool {
     enqueue(Action::Reopen);
     Bool::NO
@@ -277,6 +279,10 @@ impl Ui {
         cl.add_method(
             sel!(applicationShouldHandleReopen:hasVisibleWindows:),
             reopen as extern "C-unwind" fn(_, _, _, _) -> Bool,
+        );
+        cl.add_method(
+            sel!(applicationDidBecomeActive:),
+            active as extern "C-unwind" fn(_, _, _),
         );
         let delegate = new(cl.register());
         let _: () = msg_send![app, setDelegate:delegate];

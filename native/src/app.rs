@@ -28,6 +28,7 @@ pub enum Action {
     Space,
     Web(Value),
     Reopen,
+    Recheck,
     Menu(isize),
 }
 enum Work {
@@ -287,17 +288,38 @@ fn open(path: &str) {
         .spawn();
 }
 impl App {
+    fn recheck_access(&mut self, force: bool) {
+        if self.ui.smoke || self.mic.is_some() || self.busy {
+            return;
+        }
+        let permissions = mac::permissions();
+        let listening = mac::refresh_tap(&mut self.tap, permissions["ax"] == true);
+        if force || self.permissions != permissions || listening != self.was_listening {
+            self.was_listening = listening;
+            self.permissions = permissions;
+            self.sync();
+        }
+    }
     fn sync(&self) {
         if !self.ready {
             return;
         }
         let mut data = serde_json::to_value(&self.state).unwrap();
-        data["permissions"] = mac::permissions();
+        data["permissions"] = self.permissions.clone();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(app) = exe
+                .ancestors()
+                .nth(3)
+                .filter(|p| p.extension().is_some_and(|e| e == "app"))
+            {
+                data["appPath"] = json!(app);
+            }
+        }
         data["parked"] = Value::Null;
         data["listening"] = json!(mac::check(self.tap));
-        if !self.ui.smoke && std::env::args().any(|a| a == "--startup-status") {
+        if !self.ui.smoke {
             let path = root().join("startup-status.json");
-            let flags = json!({"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"configured":self.state.ready,"listening":data["listening"]});
+            let flags = json!({"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"configured":self.state.ready,"listening":data["listening"]});
             if !path.is_symlink() && fs::read(&path).ok() != serde_json::to_vec(&flags).ok() {
                 let _ = save(&path, &flags);
             }
@@ -536,22 +558,12 @@ impl App {
         if let Some(probe) = self.probe.as_mut() {
             probe.step(t, self.mic.is_some(), &self.state, self.rotation.is_some());
         }
+        if mac::mic_changed() {
+            self.recheck_access(true);
+        }
         if (!self.ui.smoke || self.probe.is_some()) && t.saturating_sub(self.last_check) >= 1000 {
             self.last_check = t;
-            if !self.ui.smoke && !mac::check(self.tap) && self.tap.is_null() {
-                self.tap = mac::tap()
-            }
-            let listening = mac::check(self.tap);
-            // The privacy panel may change grants without a new key event.
-            if !self.ui.smoke
-                && self.mic.is_none()
-                && !self.busy
-                && (listening != self.was_listening || self.permissions != mac::permissions())
-            {
-                self.permissions = mac::permissions();
-                self.was_listening = listening;
-                self.sync();
-            }
+            self.recheck_access(false);
             if self.mic.is_none() && !self.busy && self.state.ready {
                 self.observe();
                 if t.saturating_sub(self.last_active) >= 5000
@@ -888,7 +900,11 @@ impl App {
                     self.ui.label("◉", "Скасовано")
                 }
             }
-            Action::Reopen => self.ui.reveal(),
+            Action::Recheck => self.recheck_access(false),
+            Action::Reopen => {
+                self.recheck_access(false);
+                self.ui.reveal();
+            }
             Action::Menu(i) => match i {
                 0..=5 => {
                     self.sync();
@@ -1176,10 +1192,7 @@ impl App {
             "reset" => self.reset("reset", false),
             "compact" => self.reset("compact", true),
             "refresh" => {
-                if self.tap.is_null() {
-                    self.tap = mac::tap()
-                }
-                self.sync();
+                self.recheck_access(true);
                 return Ok(());
             }
             "revealApp" => {

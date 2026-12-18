@@ -430,6 +430,15 @@
     .card .grid {
       align-items: end;
     }
+    #page > .notice {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      overflow-wrap: anywhere;
+    }
+    .setup .bundle {
+      overflow-wrap: anywhere;
+    }
     .notice,
     .origin {
       font-size: 13px;
@@ -672,7 +681,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 8</span>
+    <span id="version">0.4.0 · alpha 9</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -1035,7 +1044,7 @@
               esc(r.edit || r.text) +
               "</p>" +
               (r.error
-                ? '<div class="notice">' + esc(r.error) + "</div>"
+                ? '<div class="notice" role="status">' + esc(r.error) + "</div>"
                 : "") +
               '<div class="between"><small>' +
               esc(choices[r.provider]?.[0]) +
@@ -1134,6 +1143,11 @@
           key +
           tr(" потрібна «Доступність»", " requires Accessibility")
         );
+      if (!state.listening && !state.permissions.keys)
+        return tr(
+          "Надайте доступ до моніторингу вводу.",
+          "Allow Input Monitoring.",
+        );
       if (!state.listening)
         return (
           tr("Клавіша ", "Shortcut ") +
@@ -1174,7 +1188,15 @@
     function setup() {
       let p = state.permissions;
       return (
-        title(tr("Як почати", "Get started"), keyStatus()) +
+        title(
+          tr("Як почати", "Get started"),
+          keyStatus(),
+          '<span id="shortcutState" role="status">' +
+            (state.listening && p.ax
+              ? tag(tr("Клавіша активна", "Shortcut active"), "ok")
+              : tag(tr("Клавіша неактивна", "Shortcut inactive"), "warn")) +
+            "</span>",
+        ) +
         hero() +
         card(keyPanel()) +
         card(
@@ -1217,10 +1239,14 @@
             .join("") +
             (!p.mic || !p.keys || !p.ax
               ? '<div class="between">' +
-                "<small>" +
+                '<small class="bundle">' +
+                tr("Запущено ", "Running ") +
+                "<b>" +
+                esc(state.appPath || "Golos") +
+                "</b><br>" +
                 tr(
-                  "Увімкніть Golos із жовтим мікрофоном у системному списку. Якщо його немає, перетягніть програму з Finder.",
-                  "Enable Golos with the yellow microphone. If it’s missing, drag the app from Finder into the list.",
+                  "Показано доступ цієї копії. Після оновлення у списку macOS може залишитися попередня.",
+                  "These permissions apply to this copy. macOS may still list an earlier build after an update.",
                 ) +
                 "</small>" +
                 btn(
@@ -1799,7 +1825,7 @@
         keyStatus() + tr(" · Змінити клавішу", " · Change shortcut");
       $("page").innerHTML =
         (state.busy || state.notice
-          ? '<div class="notice">' +
+          ? '<div class="notice" role="status">' +
             esc(state.busy ? tr("Обробка…", "Processing…") : state.notice) +
             "</div>"
           : "") +
@@ -1838,6 +1864,7 @@
       }
       if (english !== !!data.english) localize(data.english);
       state = data;
+      for (const k of requested) if (data.permissions[k]) requested.delete(k);
       state.config.handsfree ??= "";
       state.config.per_app ??= false;
       if (!dirty) {
