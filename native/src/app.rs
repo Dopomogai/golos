@@ -1217,7 +1217,6 @@ impl App {
                     Some("ax") => "Accessibility",
                     Some("mic") => "Microphone",
                     Some("screen") => "ScreenCapture",
-                    Some("keys") => "ListenEvent",
                     _ => return Err("Invalid permission".into()),
                 };
                 open(&format!(

@@ -21,9 +21,7 @@ extern "C" {
     fn AXUIElementGetPid(obj: Ptr, pid: *mut i32) -> i32;
     fn AXValueGetValue(value: Ptr, kind: u32, out: *mut i64) -> bool;
     fn AXValueGetTypeID() -> usize;
-    fn CGRequestListenEventAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
-    fn CGPreflightListenEventAccess() -> bool;
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGEventTapCreate(
         pos: u32,
@@ -151,10 +149,6 @@ pub fn request(kind: &str) -> bool {
                     return true;
                 }
             }
-            "keys" if !CGPreflightListenEventAccess() => {
-                CGRequestListenEventAccess();
-                return true;
-            }
             "screen" if !CGPreflightScreenCaptureAccess() => {
                 CGRequestScreenCaptureAccess();
                 return true;
@@ -169,7 +163,7 @@ pub fn permissions() -> Value {
         let media = NSString::from_str("soun");
         let status: isize =
             msg_send![class!(AVCaptureDevice),authorizationStatusForMediaType:&*media];
-        json!({"mic":status==3,"ax":trusted(),"keys":CGPreflightListenEventAccess(),"screen":CGPreflightScreenCaptureAccess()})
+        json!({"mic":status==3,"ax":trusted(),"screen":CGPreflightScreenCaptureAccess()})
     }
 }
 pub struct Target {
