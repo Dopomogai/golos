@@ -1,13 +1,14 @@
-// Local-only screencast using public fixtures, the Rust meter and macOS speech.
+// Offline renderer. ElevenLabs clips are produced separately from the public script.
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
   path = require("node:path"),
   { execFileSync: run, spawn } = require("node:child_process"),
   { once } = require("node:events");
-const dir = path.resolve("../dist/preview");
-const src = process.env.GOLOS_DEMO_WAV;
-const frames = JSON.parse(fs.readFileSync(path.join(dir, "frames.json")));
-const phrase = require("./acp-sample.json").turns.at(-1).result;
+const short = process.argv.includes("--teaser");
+const dir = path.resolve(short ? "../dist/eleven" : "../dist/preview");
+const src = short ? path.join(dir, "teaser.wav") : process.env.GOLOS_DEMO_WAV;
+
+const phrase = short ? "Затисніть fn. Говоріть. Відпустіть, і текст уже на місці." : require("./acp-sample.json").turns.at(-1).result;
 const parts = [
   [
     "setup",
@@ -65,6 +66,12 @@ const parts = [
     "Хочете зберегти кожне слово? Виберіть дослівний режим. А для списків чи запитів додайте власні правила.",
   ],
 ];
+if (short) parts.splice(0, parts.length, parts[4]);
+if (process.argv.includes("--script")) {
+  console.log(JSON.stringify(parts.map((part) => part[3])));
+  process.exit(0);
+}
+const frames = JSON.parse(fs.readFileSync(path.join(dir, "frames.json")));
 const cues = [];
 const time = (seconds) =>
   new Date(Math.round(seconds * 1000)).toISOString().slice(11, 23);
@@ -75,8 +82,13 @@ const shots = {};
 for (let [i, [key, , , words]] of parts.entries()) {
   let f = src;
   if (words) {
-    f = path.join(dir, "line" + i + ".aiff");
-    run("/usr/bin/say", ["-v", "Lesya", "-r", "180", "-o", f, words]);
+    if (process.argv.includes("--legacy-preview")) {
+      f = path.join(dir, "line" + i + ".aiff");
+      run("/usr/bin/say", ["-v", "Lesya", "-r", "180", "-o", f, words]);
+    } else {
+      f = path.resolve("../dist/eleven/line" + i + ".mp3");
+      if (!fs.existsSync(f)) throw Error("Missing ElevenLabs narration: " + f);
+    }
     shots[key] =
       "data:image/png;base64," +
       fs.readFileSync(path.join(dir, key + ".png")).toString("base64");
@@ -108,7 +120,7 @@ for (let [i, [key, , , words]] of parts.entries()) {
   filters.push(
     "[" + (i + 1) + ":a]aresample=44100,adelay=" + delay + ":all=1[a" + i + "]",
   );
-  total += words ? Math.max(86, Math.ceil(20 * (dur + 0.85))) : 210;
+  total += words ? Math.max(86, Math.ceil(20 * (dur + 0.85))) : short ? 154 : 210;
 }
 filters.push(
   parts.map((_, i) => "[a" + i + "]").join("") +
@@ -159,9 +171,9 @@ img{position:absolute;width:779px;right:54px;top:50%;transform:translateY(-50%);
 canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
 #bar{height:7px;background:#2f3a8f;position:absolute;bottom:0}
 #field i{display:inline-block;border-right:3px solid #2f3a8f;height:43px;vertical-align:middle}</style>
-<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 4　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
+<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 5　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
     await p.evaluate(
-      async ({ shots, parts, frames, total, phrase }) => {
+      async ({ shots, parts, frames, total, phrase, short }) => {
         const $ = (x) => document.querySelector(x),
           img = $("img"),
           c = $("canvas").getContext("2d");
@@ -194,7 +206,7 @@ canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
             img.style.transform =
               "translateY(-50%) translateX(" + Math.max(0, 12 - f * 2) + "px)";
           } else {
-            let [phase, bars] = frames[Math.min(f, frames.length - 1)];
+            let [phase, bars] = frames[Math.min(short && f > 87 ? f + 30 : f, frames.length - 1)];
             c.clearRect(0, 0, 553, 32);
             c.fillStyle = "#030609";
             c.beginPath();
@@ -210,10 +222,10 @@ canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
               }
             }
             $("#mode").textContent =
-              "05   /   10　　GEMINI HELIUM　 ·　 ТЕСТ WAV";
+              short ? "GOLOS   /   macOS　　 ·　　 ELEVENLABS" : "05   /   10　　GEMINI HELIUM　 ·　 ТЕСТ WAV";
             $("#action").textContent =
               phase === 1
-                ? "Говоріть"
+                ? (short && f < 26 ? "Затисніть fn" : "Говоріть")
                 : phase === 3
                   ? "Клавішу відпущено"
                   : "Готовий текст";
@@ -222,7 +234,7 @@ canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
           }
         };
       },
-      { shots, parts, frames, total, phrase },
+      { shots, parts, frames, total, phrase, short },
     );
     const ff = spawn(
       "ffmpeg",
