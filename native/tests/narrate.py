@@ -1,12 +1,13 @@
 """Prepare only the fixed public demo script. Default to an offline cost estimate.
 
-Run from the video toolkit's Python environment. --generate requests paid TTS
-only after a full quota check. The key stays inside the existing el-tts helper.
+Supply ELEVENLABS_API_KEY via the approved environment. --generate requests paid TTS
+only after a full quota check. Only the business workspace is used.
 """
 import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,12 +22,13 @@ def render():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generate", action="store_true")
     args = parser.parse_args()
+    key = os.environ.pop("ELEVENLABS_API_KEY", None)
     lines = json.loads(subprocess.check_output(
         ["node", "tests/demo.cjs", "--script"], cwd=native, text=True))
     pending = []
     for index, text in enumerate(lines):
         if not text:
-            continue  # The demo WAV has a separate track.
+            continue
         clip = out / f"line{index}.mp3"
         fingerprint = hashlib.sha256((voice + model + text).encode()).hexdigest()
         stamp = clip.with_suffix(".sha256")
@@ -36,17 +38,19 @@ def render():
     # Reserve enough for each clip rounded up individually.
     cost = sum(math.ceil(len(row[0]) / 2) for row in pending)
     print(f"{len(pending)} pending clips, reserve {cost} Flash credits")
-    if not args.generate or not pending:
+    if not args.generate:
         return
 
     import requests
-    import runpy
-    helper = runpy.run_path(str(Path.home() / "video-toolkit/el-tts.py"))
-    headers = {"xi-api-key": helper["load_key"]()}
+    if not key:
+        raise SystemExit("Supply the ElevenLabs workspace key through the environment.")
+    headers = {"xi-api-key": key}
     response = requests.get("https://api.elevenlabs.io/v1/user/subscription",
                             headers=headers, timeout=15, allow_redirects=False)
     response.raise_for_status()
     usage = response.json()
+    if usage.get("tier") != "growing_business" or usage.get("status") != "active":
+        raise SystemExit("Expected the active business workspace. No speech requested.")
     if usage["character_limit"] - usage["character_count"] < cost:
         raise SystemExit("Insufficient included credits. No speech requested.")
     out.mkdir(parents=True, exist_ok=True)
@@ -64,6 +68,10 @@ def render():
                             "-f", "null", "-"], check=True)
             clip.write_bytes(response.content)
         stamp.write_text(fingerprint)
+        print("Ready", clip.name, flush=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out / "line4.mp3"),
+                    "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le",
+                    str(out / "phrase.wav")], check=True)
 
 
 if __name__ == "__main__":

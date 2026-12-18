@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 6",
+  "candidate": "Golos 0.4.0 alpha 7",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -59,7 +59,7 @@
       "target": "menu",
       "status": "partial",
       "implementation": "native/src/ui.rs",
-      "check": "--smoke, --check-update, preview_never_downgrades",
+      "check": "--smoke, --check-update, preview_never_downgrades, installed app AX close and Launch Services reopen with one visible editor in the same process",
       "gap": "Stable release check on request. Installation is manual."
     },
     {
@@ -166,7 +166,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "c238605",
+  "runtimeCommit": "b378c8b",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",

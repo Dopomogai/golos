@@ -1,26 +1,25 @@
 // Offline renderer. ElevenLabs clips are produced separately from the public script.
-const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
   path = require("node:path"),
   { execFileSync: run, spawn } = require("node:child_process"),
   { once } = require("node:events");
 const short = process.argv.includes("--teaser");
 const dir = path.resolve(short ? "../dist/eleven" : "../dist/preview");
-const src = short ? path.join(dir, "teaser.wav") : process.env.GOLOS_DEMO_WAV;
+const src = short ? path.join(dir, "teaser.wav") : process.env.GOLOS_DEMO_WAV || path.resolve("../dist/eleven/phrase.wav");
 
-const phrase = short ? "Затисніть fn. Говоріть. Відпустіть, і текст уже на місці." : require("./acp-sample.json").turns.at(-1).result;
+const phrase = short ? "Затисніть fn. Говоріть. Відпустіть, і текст уже на місці." : "Нагадай, будь ласка, про зустріч команди в п’ятницю о десятій ранку.";
 const parts = [
   [
     "setup",
     "Голос замість набору",
     "Затисніть fn і скажіть фразу.",
-    "Пишете листа чи спілкуєтесь із чатботом? Скажіть уголос те, що хочете надрукувати.",
+    "Пишете листа чи спілкуєтесь із чатботом? Замість набирати текст, просто продиктуйте його.",
   ],
   [
     "install",
     "Встановлення",
     "Перетягніть Golos до Applications.",
-    "Перетягніть Голос до папки програм. Відкрийте його та надайте дозволи для мікрофона, клавіатури й доступності.",
+    "Перетягніть Голос до папки програм і відкрийте його. Дозвольте доступ до мікрофона, моніторингу вводу й функцій доступності.",
   ],
   [
     "providers",
@@ -50,14 +49,14 @@ const parts = [
   [
     "dictionary",
     "Ваш словник",
-    "Перевірте заміну й натисніть «Додати».",
-    "У словнику видно, звідки взялася правка. Підтвердіть заміну, щоб модель врахувала її наступного разу.",
+    "Оберіть, хто додає слова.",
+    "У словнику можна підтверджувати заміни вручну або довірити вибір моделі. Будь-яку таку заміну можна скасувати.",
   ],
   [
     "memory",
     "Пам’ять для програм",
     "Налаштування → Пам’ять Helium",
-    "Робочі листи й особисті повідомлення можна розділити. Увімкніть окремий тред для кожної програми.",
+    "Робочі листи й особисті повідомлення можна розділити. Увімкніть окремий тред для кожної програми. Словник і навички залишаться спільними.",
   ],
   [
     "skills",
@@ -68,9 +67,10 @@ const parts = [
 ];
 if (short) parts.splice(0, parts.length, parts[4]);
 if (process.argv.includes("--script")) {
-  console.log(JSON.stringify(parts.map((part) => part[3])));
+  console.log(JSON.stringify(parts.map((part) => part[3] || phrase)));
   process.exit(0);
 }
+const { chromium } = require("playwright-core");
 const frames = JSON.parse(fs.readFileSync(path.join(dir, "frames.json")));
 const cues = [];
 const time = (seconds) =>
@@ -120,7 +120,7 @@ for (let [i, [key, , , words]] of parts.entries()) {
   filters.push(
     "[" + (i + 1) + ":a]aresample=44100,adelay=" + delay + ":all=1[a" + i + "]",
   );
-  total += words ? Math.max(86, Math.ceil(20 * (dur + 0.85))) : short ? 154 : 210;
+  total += words ? Math.max(86, Math.ceil(20 * (dur + 0.85))) : short ? 154 : Math.ceil(20 * (dur + 4.2));
 }
 filters.push(
   parts.map((_, i) => "[a" + i + "]").join("") +
@@ -171,7 +171,7 @@ img{position:absolute;width:779px;right:54px;top:50%;transform:translateY(-50%);
 canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
 #bar{height:7px;background:#2f3a8f;position:absolute;bottom:0}
 #field i{display:inline-block;border-right:3px solid #2f3a8f;height:43px;vertical-align:middle}</style>
-<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 6　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
+<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 7　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Голос ElevenLabs</div></footer><div id="bar"></div>`);
     await p.evaluate(
       async ({ shots, parts, frames, total, phrase, short }) => {
         const $ = (x) => document.querySelector(x),
