@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 8",
+  "candidate": "Golos 0.4.0 alpha 10",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -12,7 +12,7 @@
       "status": "partial",
       "implementation": "native/src/mac.rs",
       "check": "hotkey_dispatch_without_global_events, --exercise-local, --exercise-helium, --bench-timer, --bench-trigger",
-      "gap": "Detached events only. Double-tap lock and monitor fallback are not ported.",
+      "gap": "Physical fn tested on alpha 9. Double-tap lock and monitor fallback are not ported.",
       "added": "right Ctrl, F13–F15, Ctrl+Option or Ctrl+Shift with physical US letter, independent hands-free shortcut"
     },
     {
@@ -22,7 +22,7 @@
       "status": "partial",
       "implementation": "native/src/ui.rs",
       "check": "fades, --smoke, demo_frames, moves_between_spaces_and_displays",
-      "gap": "Offscreen AppKit, not a physical display or Spaces test. Edit cue is in the menu.",
+      "gap": "Founder observed the animation. Switching Spaces still needs a physical test. Edit cue is in the menu.",
       "added": "Reposition for display bounds and active Space changes, recalculate notch clearance"
     },
     {
@@ -32,7 +32,7 @@
       "status": "partial",
       "implementation": "native/src/mac.rs",
       "check": "--smoke",
-      "gap": "Quartz Unicode payloads and private pasteboard tested. External AX focus and delivery still need an interactive check."
+      "gap": "Quartz Unicode payloads and private pasteboard tested. Founder confirmed real dictation on alpha 9. Cross-app focus changes still need interactive checks."
     },
     {
       "source": "dictate/recorder.py",
@@ -41,7 +41,7 @@
       "status": "partial",
       "implementation": "native/src/audio.rs",
       "check": "rates, --exercise-local",
-      "gap": "Bundled sample replaces the hardware input in the exercise. Default input only."
+      "gap": "Founder also tested hardware input on alpha 9. Default input only."
     },
     {
       "source": "dictate/onboarding.py",
@@ -49,8 +49,8 @@
       "target": "setup",
       "status": "partial",
       "implementation": "native/src/app.rs",
-      "check": "--smoke-local, --smoke-en, tests/screens.cjs in uk and en, tests/icon.cjs, installed language switch and macOS Accessibility and Input Monitoring list checks",
-      "gap": "Live microphone permission confirmed. Input Monitoring and Accessibility await user approval.",
+      "check": "--smoke-local, --smoke-en, tests/screens.cjs in uk and en, tests/icon.cjs, installed language switch, microphone and Accessibility carried across signed upgrade, active event tap",
+      "gap": "Fresh setup on a second Mac still untested.",
       "added": "Native permission requests, Finder fallback, independent UI language, Clarity Portal tokens, Office navigation, shortcut pickers, pixel microphone and Dopomogai wordmark"
     },
     {
@@ -166,7 +166,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "4a4b89b",
+  "runtimeCommit": "31f586d",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",

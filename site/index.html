@@ -194,7 +194,7 @@
           <summary>How the preview works</summary>
           <ol>
             <li>Drag Golos into Applications. Quit any other running copy of golos.</li>
-            <li>Choose EN for English. In Get started, request Microphone, Accessibility and Input Monitoring, then confirm each in macOS. Choose a provider and save.</li>
+            <li>Choose EN for English. In Get started, request Microphone and Accessibility, then confirm each in macOS. Choose a provider and save.</li>
             <li>Hold <kbd>fn</kbd> in an editable field. Release to insert. Correct names in the same field or in Thread.</li>
           </ol>
         </details>
@@ -259,7 +259,7 @@
       <div class="accordion">
         <details open><summary>Is my audio stored?<span></span></summary><p>By default, each dictation is retained locally as a WAV under <code>~/.golos/recordings/</code> for benchmarking and troubleshooting. Turn off keep-recordings to discard it after processing. Text history stays in a local JSONL file you own.</p></details>
         <details><summary>What does it cost?<span></span></summary><p>golos is free and open-source. Local speech-to-text costs nothing. Optional cloud transcription and formatting are provider-billed and vary by model and usage; the built-in benchmark lets you compare supported models using your own voice.</p></details>
-        <details><summary>Why does it need permissions?<span></span></summary><p>Microphone lets golos hear you, Input Monitoring sees the global <kbd>fn</kbd> key, and Accessibility inserts text and reads permitted context. Without Accessibility, golos still transcribes and saves the result in History, but skips posting synthetic keys (preflight) so you do not get a false success flash. Replacing an unsigned build may require regranting permissions; after granting Input Monitoring, relaunch the app.</p></details>
+        <details><summary>Why does it need permissions?<span></span></summary><p>Microphone records your voice while you dictate. Accessibility lets Golos detect your shortcut, insert text and read permitted context. Check for “Shortcut active” in Get started. If macOS asks you to reopen Golos, do so before testing <kbd>fn</kbd>.</p></details>
         <details><summary>Which platforms are available?<span></span></summary><p>macOS is supported today (Apple Silicon and Intel). Windows desktop and mobile are in the pipeline; they require separate native work and have no announced date.</p></details>
         <details><summary>How does the dictionary learn?<span></span></summary><p>When you edit inserted text, golos notices the near-match and suggests a correction. Promote it to your dictionary with a single confirmation or dismiss it. Nothing is learned without your approval.</p></details>
       </div>

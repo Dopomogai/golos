@@ -66,14 +66,22 @@ PY
 "${DMGBUILD:-dmgbuild}" -s "$scratch/layout.py" -D app="$scratch/Golos.app" -D bg="$PWD/../dist/preview/background.png" "Golos" "$scratch/preview.dmg"
 hdiutil verify "$scratch/preview.dmg" >/dev/null
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$scratch/mount" "$scratch/preview.dmg"
-trap 'hdiutil detach "$scratch/mount"' EXIT
+# WebKit may still hold the mounted bundle briefly after the smoke check.
+detach_preview() {
+  for delay in 1 2 3; do
+    if hdiutil detach "$scratch/mount"; then return 0; fi
+    sleep "$delay"
+  done
+  hdiutil detach "$scratch/mount"
+}
+trap detach_preview EXIT
 mounted="$scratch/mount/Golos.app/Contents"
 cmp "$mounted/MacOS/golos" "$root/MacOS/golos"
 if [[ -n "$identity" ]]; then verify_bundle "$scratch/mount/Golos.app"; fi
 [[ "$(readlink "$scratch/mount/Applications")" = /Applications ]]
 [[ -f "$scratch/mount/.DS_Store" ]]
 "$mounted/MacOS/golos" --smoke
-hdiutil detach "$scratch/mount"
+detach_preview
 trap - EXIT
 mv -n "$scratch/Golos.app" "$app"
 mv -n "$scratch/preview.dmg" "$dmg"

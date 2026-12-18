@@ -31,7 +31,7 @@ const parts = en
         "install",
         "Install Golos",
         "Drag Golos into Applications.",
-        "Drag Golos into Applications and open it. Follow the prompts to allow microphone access, input monitoring, and accessibility.",
+        "Drag Golos into Applications and open it. Follow the prompts to allow microphone access and accessibility. Check that the shortcut is active.",
       ],
       [
         "providers",
@@ -88,7 +88,7 @@ const parts = en
         "install",
         "Встановлення",
         "Перетягніть Golos до Applications.",
-        "Перетягніть Голос до папки програм і відкрийте його. Дозвольте доступ до мікрофона, моніторингу вводу й функцій доступності.",
+        "Перетягніть Голос до папки програм і відкрийте його. Дозвольте доступ до мікрофона й функцій доступності. Перевірте, чи активна клавіша.",
       ],
       [
         "providers",
@@ -246,7 +246,7 @@ img{position:absolute;width:779px;right:54px;top:50%;transform:translateY(-50%);
 canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
 #bar{height:7px;background:#2f3a8f;position:absolute;bottom:0}
 #field i{display:inline-block;border-right:3px solid #2f3a8f;height:43px;vertical-align:middle}</style>
-<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 8　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>${en ? "Sample data　 ·　 Voice by ElevenLabs" : "Тестові дані　 ·　 Голос ElevenLabs"}</div></footer><div id="bar"></div>`);
+<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 10　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>${en ? "Sample data　 ·　 Voice by ElevenLabs" : "Тестові дані　 ·　 Голос ElevenLabs"}</div></footer><div id="bar"></div>`);
     await p.evaluate(
       async ({ shots, parts, frames, total, phrase, short, en }) => {
         const $ = (x) => document.querySelector(x),
