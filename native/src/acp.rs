@@ -24,10 +24,29 @@ impl Drop for Link {
 }
 impl Link {
     pub fn open(prior: Session) -> Result<Self> {
-        let dir = root().join("Keyboard");
+        Self::connect(prior, false)
+    }
+    pub fn review(prompt: &str) -> Result<String> {
+        let mut link = Self::connect(Session::default(), true)?;
+        let (result, text) = link.rpc(
+            "session/prompt",
+            json!({"sessionId":link.session.id, "prompt":[{"type":"text","text":prompt}]}),
+        )?;
+        if result["stopReason"] != "end_turn" {
+            return Err("Відбір не завершено".into());
+        }
+        Ok(text)
+    }
+    fn connect(prior: Session, review: bool) -> Result<Self> {
+        let (folder, agent, rules) = if review {
+            ("Review", "reviewer", include_str!("reviewer.md"))
+        } else {
+            ("Keyboard", "golos", include_str!("keyboard.md"))
+        };
+        let dir = root().join(folder);
         let profiles = dir.join(".agents/agents");
         private_dir(&profiles)?;
-        fs::write(profiles.join("golos.md"), include_bytes!("keyboard.md"))
+        fs::write(profiles.join(format!("{agent}.md")), rules)
             .map_err(|_| "Не вдалося записати правила")?;
         let bin = crate::find_bin("agy", "GOLOS_AGY")
             .ok_or("Потрібен Antigravity CLI. Відкрийте Підключення.")?;
@@ -38,7 +57,7 @@ impl Link {
                 "--disable-telemetry",
                 "--sandbox",
                 "--agent",
-                "golos",
+                agent,
             ])
             .current_dir(&dir)
             .env_remove("OPENAI_API_KEY")
@@ -81,7 +100,7 @@ impl Link {
             "initialize",
             json!({"protocolVersion":1,"clientCapabilities":{}}),
         )?;
-        if r["agentCapabilities"]["promptCapabilities"]["audio"] != true {
+        if !review && r["agentCapabilities"]["promptCapabilities"]["audio"] != true {
             return Err("Ця версія agy не підтримує аудіо. Оновіть CLI.".into());
         }
         let data = if l.session.id.is_empty() {

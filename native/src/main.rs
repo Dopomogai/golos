@@ -3,6 +3,7 @@ mod app;
 mod audio;
 mod mac;
 mod provider;
+mod review;
 mod state;
 mod ui;
 mod updates;

@@ -211,6 +211,7 @@ struct App {
     private_model: Option<String>,
     rotation: Option<Receiver<Result<Link>>>,
     retry_after: u64,
+    reviewer: crate::review::Reviewer,
     probe: Option<Probe>,
 }
 pub fn start(state: State, smoke: bool) {
@@ -261,6 +262,7 @@ pub fn start(state: State, smoke: bool) {
             private_model: None,
             rotation: None,
             retry_after: 0,
+            reviewer: Default::default(),
             probe,
         })
     });
@@ -532,7 +534,11 @@ impl App {
             }
             if self.mic.is_none() && !self.busy && self.state.ready {
                 self.observe();
-                if t.saturating_sub(self.last_active) >= 5000 && self.state.daily_review(t) {
+                if t.saturating_sub(self.last_active) >= 5000
+                    && !self.private_next
+                    && !self.ui.smoke
+                    && (self.reviewer.idle(&mut self.state) || self.state.daily_review(t))
+                {
                     self.persist()
                 }
                 if !self.private_next
@@ -1035,6 +1041,14 @@ impl App {
                 if self.state.config != config {
                     self.watch = None;
                     let old = &self.state.config;
+                    if old.learn != config.learn
+                        || old.history != config.history
+                        || old.provider != config.provider
+                    {
+                        self.reviewer.reset(&mut self.state);
+                        self.state.review.clear();
+                    }
+                    let old = &self.state.config;
                     if old.provider != config.provider
                         || old.continuous != config.continuous
                         || old.per_app != config.per_app
@@ -1209,6 +1223,7 @@ impl App {
                 self.reset("reset", false);
             }
             "clear" => {
+                self.reviewer.reset(&mut self.state);
                 self.state.forget_apps();
                 self.watch = None;
                 self.reset("reset", false);

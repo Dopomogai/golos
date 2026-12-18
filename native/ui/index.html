@@ -672,7 +672,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 5</span>
+    <span id="version">0.4.0 · alpha 6</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -1165,8 +1165,11 @@
             : line(
                 esc(s.pair.join(" → ")) + evidence(s),
                 s.applied
-                  ? "Збережено"
-                  : (priority >= 0 ? "Огляд дня · " : "") +
+                  ? (s.verdict === "kept" ? "Додав Helium" : "Збережено")
+                  : ({ pending: "Очікує відбору Helium · ",
+                       skipped: "Helium пропустив · ",
+                       failed: "Помилка Helium · перевірте вручну · "
+                     }[s.verdict] || (priority >= 0 ? "Огляд дня · " : "")) +
                       "Виправлень — " +
                       s.examples.length,
                 s.applied
@@ -1186,10 +1189,12 @@
           select("learn", "Навчання на правках", {
             off: "Вимкнено",
             suggest: "Пропонувати зміни",
+            helium: "Helium обирає й додає до словника",
             instant: "Одразу після першої правки",
             auto: "Автоматично після 3 правок у 2 сесіях",
           }) +
-            '<details class="origin"><summary>Як Golos бачить правки?</summary><p>До трьох хвилин Golos локально звіряє текст у тому самому полі. Перемикання вікна або нове диктування припиняє перевірку. Потрібна локальна історія.</p><p>В режимі «Одразу» перша однозначна коротка заміна потрапляє до спільного словника. Конфліктні варіанти потребують підтвердження. Щоб скасувати заміну, натисніть «Відкотити».</p><p>У журналі на Mac зберігаються результат, правка і програма. Для аналізу правок немає окремого запиту в хмару. Збережені пари отримує вибрана модель з підтримкою підказок. Контекст вікна і знімки налаштовуються окремо.</p></details>',
+            '<p class="hint" id="reviewHint" ' + (c.learn === "helium" ? "" : "hidden") + '>Після 5 секунд паузи Helium отримує лише нові короткі пари «було → стало» в окремій хмарній сесії. Без аудіо й тексту навколо. Використовує ліміт підписки. Потрібні диктування через Helium і локальна історія. Зміни спільні для всіх програм. Їх можна відкотити.</p>' +
+            '<details class="origin"><summary>Як Golos бачить правки?</summary><p>До трьох хвилин Golos локально звіряє текст у тому самому полі. Перемикання вікна або нове диктування припиняє перевірку. Потрібна локальна історія.</p><p>В режимі «Одразу» перша однозначна коротка заміна потрапляє до спільного словника. Конфліктні варіанти потребують підтвердження. Щоб скасувати заміну, натисніть «Відкотити».</p><p>У журналі на Mac зберігаються результат, правка і програма. Лише режим «Helium обирає» надсилає правки в окрему сесію. В інших режимах відбір локальний. Збережені пари отримує вибрана модель з підтримкою підказок. Контекст вікна і знімки налаштовуються окремо.</p></details>',
         ) +
         (suggestions ? card("<h2>Ваші виправлення</h2>" + suggestions) : "") +
         card(
@@ -1371,6 +1376,13 @@
       }
     }
     function receive(data) {
+      // A background review can finish while another preference is being edited.
+      if (dirty && state) {
+        for (const pair of data.config.pairs) {
+          if (!state.config.pairs.some((p) => p[0] === pair[0]) &&
+              !c.pairs.some((p) => p[0] === pair[0])) c.pairs.push(pair);
+        }
+      }
       state = data;
       state.config.handsfree ??= "";
       state.config.per_app ??= false;
@@ -1431,6 +1443,7 @@
         return;
       }
       c[k] = v;
+      if (k === "learn") $("reviewHint").hidden = v !== "helium";
       dirty = true;
       if (["key", "handsfree"].includes(k)) {
         state.notice =
@@ -1478,6 +1491,11 @@
         }
         if (c.pairs.some((p) => p.length !== 2 || !p[0] || !p[1])) {
           ask("Перевірте заміни", "Формат рядка — було → стало", () => {});
+          return;
+        }
+        if (c.learn === "helium" && state.config.learn !== "helium" &&
+            (!c.history || c.provider !== "helium")) {
+          ask("Відбір Helium", "Спочатку виберіть Gemini Helium у підключеннях і ввімкніть локальну історію.", () => {});
           return;
         }
         if (!c.history) c.retain = false;

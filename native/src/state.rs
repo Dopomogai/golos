@@ -106,7 +106,7 @@ impl Config {
         .contains(&self.provider.as_str())
             || !crate::mac::valid_keys(&self.key, &self.handsfree)
             || !["clean", "exact", "ai", "list"].contains(&self.mode.as_str())
-            || !["off", "suggest", "auto", "instant"].contains(&self.learn.as_str())
+            || !["off", "suggest", "auto", "instant", "helium"].contains(&self.learn.as_str())
             || !(5..=3600).contains(&self.idle)
             || !(2..=100).contains(&self.turns)
             || !(0.5..=2.5).contains(&self.sensitivity)
@@ -189,6 +189,8 @@ pub struct Suggestion {
     pub sessions: Vec<String>,
     pub dismissed: bool,
     pub applied: bool,
+    #[serde(default)]
+    pub verdict: crate::review::Verdict,
 }
 #[derive(Serialize, Deserialize, Default)]
 pub(crate) struct SavedThread {
@@ -250,6 +252,7 @@ impl State {
     pub fn daily_review(&mut self, t: u64) -> bool {
         if !self.config.history
             || self.config.learn == "off"
+            || self.config.learn == "helium"
             || self.suggestions.is_empty()
             || t.saturating_sub(self.reviewed_at) < 86_400_000
         {
@@ -354,8 +357,16 @@ impl State {
         if s.dismissed || s.applied || s.examples.contains(&id) {
             return;
         }
-        if s.examples.len() < 20 {
-            s.examples.push(id);
+        if s.examples.len() == 20 {
+            s.examples.remove(0);
+        }
+        s.examples.push(id);
+        if self.config.learn == "helium" {
+            s.verdict = if self.config.provider == "helium" && self.config.history && !conflict {
+                crate::review::Verdict::Pending
+            } else {
+                crate::review::Verdict::Manual
+            };
         }
         if !session.is_empty() && !s.sessions.iter().any(|x| x == session) && s.sessions.len() < 3 {
             s.sessions.push(session.into())
