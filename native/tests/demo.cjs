@@ -10,43 +10,64 @@ const frames = JSON.parse(fs.readFileSync(path.join(dir, "frames.json")));
 const phrase = require("./acp-sample.json").turns.at(-1).result;
 const parts = [
   [
-    "install",
-    "Встановіть Golos",
-    "Перетягніть застосунок до Applications.",
-    "Перетягніть Голос до папки програм.",
+    "setup",
+    "Голос замість набору",
+    "Затисніть fn і скажіть фразу.",
+    "Пишете листа чи спілкуєтесь із чатботом? Скажіть уголос те, що хочете надрукувати.",
   ],
   [
-    "setup",
-    "Утримуйте fn",
-    "Говоріть, поки тримаєте клавішу.",
-    "Надайте дозволи, оберіть підключення й затисніть клавішу еф ен.",
+    "install",
+    "Встановлення",
+    "Перетягніть Golos до Applications.",
+    "Перетягніть Голос до папки програм. Відкрийте його та надайте дозволи для мікрофона, клавіатури й доступності.",
+  ],
+  [
+    "providers",
+    "Підключення",
+    "Виберіть сервіс, збережіть і перевірте.",
+    "Для хмарного диктування виберіть підключення. Щоб звук залишився на комп’ютері, налаштуйте локальну модель.",
+  ],
+  [
+    "settings",
+    "Затисніть fn",
+    "Відпустіть для вставки. Esc скасовує.",
+    "Поставте курсор у поле для тексту. Утримуйте еф ен і говоріть. Коли відпустите клавішу, з’явиться текст.",
   ],
   ["wave", "", "", null],
   [
+    "setup",
+    "Без утримання",
+    "fn + пробіл — почати. Ще раз fn — завершити.",
+    "Для довгої думки затисніть еф ен, натисніть пробіл і відпустіть обидві клавіші. Щоб завершити, ще раз натисніть еф ен.",
+  ],
+  [
     "thread",
-    "Один тред",
-    "Історія залишається на Mac.",
-    "У треді можна перевірити текст. Довгий контекст оновлюється в паузі.",
+    "Виправте назву",
+    "Тред → Виправити",
+    "Помітили помилку в назві? Відкрийте тред, виправте фразу й збережіть правку.",
   ],
   [
     "dictionary",
     "Ваш словник",
-    "Перевіряйте правки до збереження.",
-    "Виправте назву й додайте її до словника.",
+    "Перевірте заміну й натисніть «Додати».",
+    "У словнику видно, звідки взялася правка. Підтвердіть заміну, щоб модель врахувала її наступного разу.",
+  ],
+  [
+    "memory",
+    "Пам’ять для програм",
+    "Налаштування → Пам’ять Helium",
+    "Робочі листи й особисті повідомлення можна розділити. Увімкніть окремий тред для кожної програми.",
   ],
   [
     "skills",
     "Ваш стиль",
-    "Дослівно, чистий текст, запит чи список.",
-    "Оберіть дослівний режим, або збережіть власні правила.",
-  ],
-  [
-    "providers",
-    "Ваш вибір",
-    "Helium, локальна модель або API.",
-    "Диктуйте через обліковий запис Ґуґл, локальну модель або ключ сервісу.",
+    "Навички → Дослівно",
+    "Хочете зберегти кожне слово? Виберіть дослівний режим. А для списків чи запитів додайте власні правила.",
   ],
 ];
+const cues = [];
+const time = (seconds) =>
+  new Date(Math.round(seconds * 1000)).toISOString().slice(11, 23);
 let inputs = [],
   filters = [],
   total = 0;
@@ -71,6 +92,18 @@ for (let [i, [key, , , words]] of parts.entries()) {
   ]);
   parts[i].push(total);
   const delay = total * 50 + (words ? 300 : 0);
+  const line = (words || phrase)
+    .replaceAll("еф ен", "fn")
+    .replace("Перетягніть Голос", "Перетягніть Golos");
+  const sentences = line.match(/[^.!?]+[.!?]?/gu).map((s) => s.trim());
+  let at = delay / 1000;
+  for (const sentence of sentences) {
+    const end =
+      at +
+      (dur * sentence.length) / sentences.reduce((n, w) => n + w.length, 0);
+    cues.push(time(at) + " --> " + time(end) + "\n" + sentence);
+    at = end;
+  }
   inputs.push("-i", f);
   filters.push(
     "[" + (i + 1) + ":a]aresample=44100,adelay=" + delay + ":all=1[a" + i + "]",
@@ -83,7 +116,24 @@ filters.push(
     parts.length +
     ":duration=longest:normalize=0,alimiter=limit=0.92,apad[a]",
 );
-console.log("duration", total / 20);
+console.log("duration", total / 20, "cues", cues.length);
+fs.writeFileSync(
+  path.join(dir, "uk.vtt"),
+  "WEBVTT\n\n" + cues.join("\n\n") + "\n",
+);
+fs.writeFileSync(
+  path.join(dir, "script.txt"),
+  parts
+    .map(
+      ([key, title, caption, words, start]) =>
+        time(start / 20).slice(3, 8) +
+        "  " +
+        (title || "Приклад диктування") +
+        "\n" +
+        (words || phrase),
+    )
+    .join("\n\n") + "\n",
+);
 (async () => {
   const browser = await chromium.launch({
     executablePath:
@@ -109,7 +159,7 @@ img{position:absolute;width:779px;right:54px;top:50%;transform:translateY(-50%);
 canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
 #bar{height:7px;background:#2f3a8f;position:absolute;bottom:0}
 #field i{display:inline-block;border-right:3px solid #2f3a8f;height:43px;vertical-align:middle}</style>
-<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 3　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
+<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 4　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
     await p.evaluate(
       async ({ shots, parts, frames, total, phrase }) => {
         const $ = (x) => document.querySelector(x),
@@ -136,7 +186,8 @@ canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
               img.src = shots[k];
               await img.decode();
             }
-            $("#num").textContent = "0" + (j + 1) + "   /   07";
+            $("#num").textContent =
+              String(j + 1).padStart(2, "0") + "   /   " + parts.length;
             $("#title").textContent = t;
             $("#caption").textContent = d;
             $("#screen").style.opacity = Math.min(1, 0.6 + f / 10);
@@ -159,7 +210,7 @@ canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
               }
             }
             $("#mode").textContent =
-              "03   /   07　　GEMINI HELIUM　 ·　 ТЕСТ WAV";
+              "05   /   10　　GEMINI HELIUM　 ·　 ТЕСТ WAV";
             $("#action").textContent =
               phase === 1
                 ? "Говоріть"
@@ -217,10 +268,10 @@ canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
     for (let i = 0; i < total; i++) {
       let j = parts.findLastIndex((a) => a[4] <= i),
         f = i - parts[j][4];
-      if (j === 2 || f < 8 || i % 6 === 0) {
+      if (parts[j][0] === "wave" || f < 8 || i % 6 === 0) {
         await p.evaluate((i) => window.frame(i), i);
         buffer = await p.screenshot({ type: "jpeg", quality: 94 });
-        if (j === 2 && f === 57)
+        if (parts[j][0] === "wave" && f === 57)
           await p.screenshot({ path: path.join(dir, "wings.png") });
       }
       if (!ff.stdin.write(buffer)) await once(ff.stdin, "drain");

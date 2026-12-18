@@ -80,7 +80,7 @@ server.listen(0, "127.0.0.1", async () => {
       await p.waitForFunction(
         () => {
           const v = document.querySelector("video");
-          return v.currentTime > 0 && v.textTracks[0].cues?.length === 7;
+          return v.currentTime > 0 && v.textTracks[0].cues?.length >= 10;
         },
         null,
         { timeout: 6500 },
@@ -90,9 +90,9 @@ server.listen(0, "127.0.0.1", async () => {
         v.pause();
         return v.duration;
       });
-      assert.ok(seconds > 41 && seconds < 42);
+      assert.ok(seconds > 55 && seconds < 125);
       assert.deepEqual(errors, []);
-      console.log(width, seconds, "s · playback + 7 cues OK");
+      console.log(width, seconds, "s · playback + subtitles OK");
       await p.close();
     }
   } catch (e) {

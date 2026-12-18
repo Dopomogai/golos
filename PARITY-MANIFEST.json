@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos Rust 0.4.0 alpha 3",
+  "candidate": "Golos 0.4.0 alpha 4",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -21,8 +21,9 @@
       "target": "mac/wings",
       "status": "partial",
       "implementation": "native/src/ui.rs",
-      "check": "fades, --smoke, demo_frames",
-      "gap": "Offscreen AppKit, not a physical display or Spaces test. Edit cue is in the menu."
+      "check": "fades, --smoke, demo_frames, moves_between_spaces_and_displays",
+      "gap": "Offscreen AppKit, not a physical display or Spaces test. Edit cue is in the menu.",
+      "added": "Reposition for display bounds and active Space changes, recalculate notch clearance"
     },
     {
       "source": "dictate/insert.py",
@@ -58,8 +59,8 @@
       "target": "menu",
       "status": "partial",
       "implementation": "native/src/ui.rs",
-      "check": "--smoke",
-      "gap": "Menu construction checked offscreen. Update command opens Releases."
+      "check": "--smoke, --check-update, preview_never_downgrades",
+      "gap": "Stable release check on request. Installation is manual."
     },
     {
       "source": "dictate/settings.py",
@@ -68,7 +69,8 @@
       "status": "partial",
       "implementation": "native/src/ui.rs",
       "check": "tests/screens.cjs",
-      "gap": "System default input. No audio-device picker."
+      "gap": "System default input. No audio-device picker.",
+      "added": "One shared Helium session, per-application sessions or a fresh session for each phrase"
     },
     {
       "source": "dictate/history.py",
@@ -141,8 +143,8 @@
       "target": "acp",
       "status": "verified-preview",
       "implementation": "native/src/acp.rs",
-      "check": "live_thread, --exercise-helium, no_extra_actions",
-      "gap": "Google account with CLI 1.6.0 tested on one Mac. No server-side compact guarantee."
+      "check": "live_thread, --exercise-helium, no_extra_actions, scoped_sessions_survive_restart_without_crossing_app_boundaries",
+      "gap": "Google account with CLI 1.6.0 tested on one Mac. No server-side compact guarantee. Browser tabs share the application session. History, vocabulary and skills remain shared."
     },
     {
       "source": "dictate/bench.py",
@@ -163,7 +165,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "a85b1a5",
+  "runtimeCommit": "db6b6f9",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",
