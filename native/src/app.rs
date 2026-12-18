@@ -23,6 +23,7 @@ pub enum Action {
     Press(Instant),
     Release,
     Abort,
+    Interrupted,
     Toggle,
     Handsfree(Instant),
     Wake,
@@ -41,7 +42,7 @@ enum Work {
 }
 enum Event {
     Edited(Result<String>),
-    Update(Result<(String, bool)>),
+    Update(Result<String>, bool),
     Captured(Result<Vec<u8>>),
     Done(Box<Row>, Session),
     Models(Result<Vec<String>>),
@@ -194,6 +195,12 @@ struct Watch {
 mod voice;
 struct App {
     voice: voice::Voice,
+    updates: crate::updates::Cache,
+    backup: Option<crate::recovery::Backup>,
+    interrupted: bool,
+    released: Option<Instant>,
+    processing_seconds: u64,
+    had_commands: bool,
     ui: Ui,
     state: State,
     work: Sender<Work>,
@@ -252,6 +259,16 @@ pub fn start(state: State, smoke: bool) {
     APP.with_borrow_mut(|v| {
         *v = Some(App {
             voice: Default::default(),
+            updates: if smoke {
+                Default::default()
+            } else {
+                crate::updates::Cache::load()
+            },
+            backup: None,
+            interrupted: false,
+            released: None,
+            processing_seconds: 0,
+            had_commands: false,
             ui,
             state,
             work: tx,
@@ -335,6 +352,7 @@ impl App {
                 data["appPath"] = json!(app);
             }
         }
+        data["updateAvailable"] = json!(self.updates.available());
         data["wakeArmed"] = json!(self.voice.armed_until > 0);
         data["candidateButton"] = json!(self.voice.candidate);
         data["teaching"] = json!(self.voice.teaching != 0);
@@ -451,6 +469,11 @@ impl App {
                     });
                 }
             }
+        } else if self.cancelled && self.interrupted && row.audio {
+            row.status = "recovered".into();
+            self.phase = 0;
+            self.ui.label("◉", "Golos");
+            self.last_notice = "Запис перервано. Відкрийте Тред і натисніть «Повторити».".into();
         } else if self.cancelled {
             row.status = "cancelled".into();
             row.text.clear();
@@ -488,7 +511,19 @@ impl App {
             };
             self.sync()
         } else {
-            self.state.push(row);
+            if row.handsfree.is_some() {
+                row.total_ms = self.released.take().map(|t| t.elapsed().as_millis() as u64);
+            }
+            if let Some(existing) = self
+                .state
+                .rows
+                .iter_mut()
+                .find(|r| r.id == row.id && r.status == "pending")
+            {
+                *existing = row;
+            } else {
+                self.state.push(row);
+            }
             self.persist()
         }
     }
@@ -509,6 +544,9 @@ impl App {
         } else if row.provider == "helium" && row.status != "retry" && self.state.config.continuous
         {
             self.state.session = session;
+            if row.ms >= 15000 {
+                self.state.session.slow = 3;
+            }
             if row.error.is_empty() {
                 self.state.recent.clear();
             }
@@ -562,12 +600,28 @@ impl App {
             }
         }
         self.voice_tick(t);
+        if self.busy && self.phase == 3 {
+            if let Some(start) = self.released {
+                let secs = start.elapsed().as_secs();
+                if secs >= 3 && secs != self.processing_seconds {
+                    self.processing_seconds = secs;
+                    self.ui.label(&format!("••• {secs}s"), "Обробка");
+                }
+            }
+        }
+        if self.backup.as_ref().is_some_and(|b| b.failed())
+            && self.mic.is_some()
+            && self.last_notice != "Не вдалося зберегти WAV на цьому Mac."
+        {
+            self.last_notice = "Не вдалося зберегти WAV на цьому Mac.".into();
+            self.ui.label("● !", &self.last_notice);
+        }
         if let Some(result) = self.listener.as_ref().and_then(Listener::poll) {
             self.listener = None;
             match result {
                 Err(msg) => {
                     if self.voice.by_voice {
-                        let _ = self.handle(Action::Abort);
+                        let _ = self.handle(Action::Interrupted);
                     }
                     self.show(&msg, false);
                     self.ui
@@ -590,8 +644,26 @@ impl App {
         }
         while let Ok(ev) = self.events.try_recv() {
             match ev {
-                Event::Update(result) => {
-                    let (text, newer) = result.unwrap_or_else(|msg| (msg, false));
+                Event::Update(result, manual) => {
+                    if let Ok(tag) = &result {
+                        self.updates.tag = tag.clone();
+                        self.updates.store();
+                        if self.updates.available()
+                            && self.mic.is_none()
+                            && !self.busy
+                            && self.phase == 0
+                            && self.voice.armed_until == 0
+                        {
+                            self.ui.label("◉ ↑", "Перевірити оновлення");
+                        }
+                        self.sync();
+                    }
+                    if !manual {
+                        continue;
+                    }
+                    let (text, newer) = result
+                        .and_then(|tag| crate::updates::describe(&tag))
+                        .unwrap_or_else(|msg| (msg, false));
                     self.ui.js(&format!(
                         "releaseInfo({},{newer})",
                         json!(crate::locale::notice(&text, self.state.english))
@@ -658,6 +730,15 @@ impl App {
             self.last_check = t;
             self.recheck_access(false);
             if self.mic.is_none() && !self.busy && self.state.ready {
+                if !self.ui.smoke
+                    && !self.private_next
+                    && self.voice.armed_until == 0
+                    && self.state.config.check_updates
+                    && t.saturating_sub(self.last_active) >= 15000
+                    && self.updates.due(t)
+                {
+                    self.check_update(false)
+                }
                 self.observe();
                 if t.saturating_sub(self.last_active) >= 5000
                     && !self.private_next
@@ -836,6 +917,20 @@ impl App {
             }
         }
         self.started = now();
+        self.interrupted = false;
+        self.had_commands = false;
+        self.released = None;
+        self.processing_seconds = 0;
+        let c = &self.state.config;
+        self.backup = if !self.ui.smoke && !self.private_next && c.history && c.retain {
+            crate::recovery::Backup::start(&root(), self.started, &c.provider, mic.samples.clone())
+                .map_err(|_| {
+                    self.last_notice = "Не вдалося зберегти WAV на цьому Mac.".into();
+                })
+                .ok()
+        } else {
+            None
+        };
         self.first_sample = Some(mic.first.clone());
         self.mic = Some(mic);
         self.target = Some(target);
@@ -846,6 +941,21 @@ impl App {
             self.ui.label("●", "Запис")
         };
         Ok(())
+    }
+    fn retire_capture(&mut self, discard: bool) {
+        if let Some(backup) = self.backup.take() {
+            backup.close(discard);
+            if !discard {
+                match crate::recovery::recover(&root(), &mut self.state) {
+                    Ok(n) if n > 0 => {
+                        self.last_notice =
+                            "Запис перервано. Відкрийте Тред і натисніть «Повторити».".into()
+                    }
+                    _ => self.last_notice = "Не вдалося зберегти WAV на цьому Mac.".into(),
+                }
+                self.sync();
+            }
+        }
     }
     fn release(&mut self) {
         if self.locked {
@@ -860,6 +970,7 @@ impl App {
         let Some(mic) = self.mic.take() else { return };
         self.phase = 3;
         self.busy = true;
+        self.released = Some(Instant::now());
         self.ui.label("•••", "Обробка");
         let tx = self.capture_tx.clone();
         thread::spawn(move || {
@@ -868,6 +979,7 @@ impl App {
     }
     fn captured(&mut self, result: Result<Vec<u8>>) {
         if self.cancelled {
+            self.retire_capture(!self.interrupted);
             self.busy = false;
             self.target = None;
             self.phase = 0;
@@ -877,6 +989,7 @@ impl App {
         let wav = match result {
             Ok(v) => v,
             Err(e) => {
+                self.retire_capture(e == "Коротке натискання");
                 self.busy = false;
                 self.target = None;
                 if e == "Коротке натискання" {
@@ -891,8 +1004,9 @@ impl App {
         let target = self.target.as_mut().unwrap();
         let c = &self.state.config;
         let mut row = Row {
-            id: now(),
+            id: self.backup.as_ref().map_or_else(now, |b| b.id),
             app: target.name.clone(),
+            handsfree: Some(self.had_commands),
             status: "voice".into(),
             command: self.command.take(),
             trigger_us: self.trigger_us,
@@ -921,7 +1035,19 @@ impl App {
         row.screen = image.is_some();
         if c.retain && c.history {
             row.audio = store_audio(&audio_path(row.id), &wav).is_ok();
-            if !row.audio {
+            if row.audio && !self.ui.smoke {
+                let mut pending = row.clone();
+                pending.provider = c.provider.clone();
+                pending.mode = c.mode.clone();
+                pending.status = "pending".into();
+                self.state.push(pending);
+                if self.state.persist().is_ok() {
+                    self.retire_capture(true);
+                } else {
+                    self.retire_capture(false);
+                }
+            } else if !row.audio {
+                self.retire_capture(false);
                 self.last_notice = "Не вдалося зберегти WAV на цьому Mac.".into()
             }
         }
@@ -1015,6 +1141,7 @@ impl App {
                                 settings.phrases.remove(&Intent::Learned);
                             }
                         }
+                        self.had_commands = settings.phrases.values().any(|v| !v.trim().is_empty());
                         self.listener = Some(Listener::start(mic.samples.clone(), settings));
                         if !self.practice
                             && c.commands
@@ -1030,11 +1157,22 @@ impl App {
                     }
                     self.locked = true;
                     self.phase = 2;
-                    self.ui.label("●  ⌁", "Вільні руки")
+                    self.ui.label(
+                        if self.had_commands {
+                            "● CMD"
+                        } else {
+                            "●  ⌁"
+                        },
+                        "Вільні руки",
+                    )
                 }
             }
             Action::Space => self.ui.space_changed(),
-            Action::Abort | Action::Wake => {
+            Action::Abort | Action::Wake | Action::Interrupted => {
+                let explicit = matches!(a, Action::Abort);
+                if !explicit {
+                    self.interrupted = true;
+                }
                 let update = self.voice.armed_until != 0 || self.voice.teaching != 0;
                 self.clear_draft();
                 self.disarm();
@@ -1052,6 +1190,7 @@ impl App {
                 self.command = None;
                 if let Some(mic) = self.mic.take() {
                     drop(mic);
+                    self.retire_capture(explicit);
                     self.target = None;
                     self.locked = false;
                     self.phase = 0;
@@ -1123,7 +1262,7 @@ impl App {
                 }
                 7 => {
                     self.ui.open("settings");
-                    self.check_update()
+                    self.check_update(true)
                 }
                 8 => self.diagnostics()?,
                 10 if !self.busy && self.mic.is_none() => {
@@ -1147,6 +1286,7 @@ impl App {
                     }
                 }
                 9 => {
+                    self.retire_capture(false);
                     if let Some(p) = self.restore.take() {
                         p.finish()
                     }
@@ -1164,10 +1304,15 @@ impl App {
         }
         Ok(())
     }
-    fn check_update(&self) {
+    fn check_update(&mut self, manual: bool) {
+        if self.ui.smoke {
+            return;
+        }
+        self.updates.checked = now();
+        self.updates.store();
         let tx = self.capture_tx.clone();
         thread::spawn(move || {
-            let _ = tx.send(Event::Update(crate::updates::check()));
+            let _ = tx.send(Event::Update(crate::updates::fetch(), manual));
         });
     }
     fn diagnostics(&self) -> Result<()> {
@@ -1178,7 +1323,7 @@ impl App {
             .iter()
             .rev()
             .take(40)
-            .map(|r| json!({"provider":r.provider,"ms":r.ms,"trigger_us":r.trigger_us,"first_us":r.first_us,"status":r.status,"audio":r.audio}))
+            .map(|r| json!({"provider":r.provider,"ms":r.ms,"total_ms":r.total_ms,"commands":r.handsfree,"trigger_us":r.trigger_us,"first_us":r.first_us,"status":r.status,"audio":r.audio}))
             .collect::<Vec<_>>();
         save(
             &p,
@@ -1355,7 +1500,7 @@ impl App {
                 self.last_notice = "Збережено".into();
             }
             "updates" => {
-                self.check_update();
+                self.check_update(true);
                 return Ok(());
             }
             "release" => {

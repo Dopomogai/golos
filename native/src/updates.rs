@@ -1,4 +1,4 @@
-// User-initiated, read-only check. Never run a downloaded binary or trust a URL from JSON.
+// Read-only stable release check. Never run a downloaded binary or trust a URL from JSON.
 use crate::state::Result;
 fn version(input: &str) -> Option<([u32; 3], Option<u32>)> {
     let (base, alpha) = match input.trim_start_matches('v').split_once("-alpha.") {
@@ -30,6 +30,12 @@ fn compare(current: &str, remote: &str) -> Result<(String, bool)> {
     ))
 }
 pub fn check() -> Result<(String, bool)> {
+    describe(&fetch()?)
+}
+pub fn describe(tag: &str) -> Result<(String, bool)> {
+    compare(env!("CARGO_PKG_VERSION"), tag)
+}
+pub fn fetch() -> Result<String> {
     let query = || -> reqwest::Result<serde_json::Value> {
         reqwest::blocking::Client::builder()
             .user_agent("Golos")
@@ -41,10 +47,9 @@ pub fn check() -> Result<(String, bool)> {
             .json()
     };
     let payload = query().map_err(|_| "Не вдалося перевірити реліз. Спробуйте пізніше.")?;
-    compare(
-        env!("CARGO_PKG_VERSION"),
-        payload["tag_name"].as_str().unwrap_or_default(),
-    )
+    let tag = payload["tag_name"].as_str().unwrap_or_default();
+    describe(tag)?;
+    Ok(tag.to_owned())
 }
 #[test]
 fn preview_never_downgrades() {
@@ -53,4 +58,51 @@ fn preview_never_downgrades() {
     assert!(compare("0.4.0", "v0.10.0").unwrap().1);
     assert!(compare("0.4.0", "v0.4.1-alpha.1").is_err());
     assert!(compare("0.4.0", "unknown").is_err());
+}
+
+// Remember only the tag and the last attempt. A failed background request
+// must not erase an already known update or repeatedly interrupt the user.
+const DAY: u64 = 86_400_000;
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Cache {
+    pub checked: u64,
+    pub tag: String,
+}
+impl Cache {
+    pub fn due(&self, now: u64) -> bool {
+        self.checked == 0 || self.checked > now || now - self.checked >= DAY
+    }
+    pub fn available(&self) -> bool {
+        compare(env!("CARGO_PKG_VERSION"), &self.tag).is_ok_and(|(_, update)| update)
+    }
+    pub fn store(&self) {
+        let p = crate::state::root().join("release.json");
+        if !p.is_symlink() {
+            let _ = crate::state::save(&p, self);
+        }
+    }
+    pub fn load() -> Self {
+        let p = crate::state::root().join("release.json");
+        if p.is_symlink() {
+            return Self::default();
+        }
+        std::fs::read(p)
+            .ok()
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default()
+    }
+}
+#[test]
+fn daily_stable_only() {
+    let mut c = Cache::default();
+    assert!(c.due(5));
+    c.checked = 5;
+    assert!(!c.due(5 + DAY - 1));
+    assert!(c.due(5 + DAY));
+    for t in ["bad", "v0.3.3", "v0.4.0-alpha.999"] {
+        c.tag = t.into();
+        assert!(!c.available());
+    }
+    c.tag = "v0.4.0".into();
+    assert!(c.available());
 }

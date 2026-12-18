@@ -5,6 +5,8 @@ mod commands;
 mod locale;
 mod mac;
 mod provider;
+mod recognizer;
+mod recovery;
 mod review;
 mod state;
 mod ui;
@@ -56,6 +58,9 @@ fn main() {
         .nth(1)
         .filter(|n| !n.starts_with("-psn") && n != "--startup-status")
     {
+        if name == "--command-worker" {
+            std::process::exit(recognizer::serve())
+        }
         if name == "--check-update" {
             match updates::check() {
                 Ok((msg, _)) => println!("{msg}"),
@@ -133,7 +138,11 @@ fn launch() -> Result<()> {
         .map_err(|_| "Lock unavailable")?;
     lock.try_lock()
         .map_err(|_| "Golos уже працює. Завершіть іншу версію з меню.")?;
-    app::start(State::load()?, false);
+    let mut state = State::load()?;
+    if crate::recovery::recover(&root(), &mut state).is_err() {
+        eprintln!("Audio recovery pending");
+    }
+    app::start(state, false);
     Ok(())
 }
 

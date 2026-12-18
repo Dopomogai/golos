@@ -42,6 +42,7 @@ pub fn save(p: &Path, v: &impl Serialize) -> Result<()> {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub check_updates: bool,
     pub provider: String,
     pub model: String,
     pub key: String,
@@ -69,6 +70,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            check_updates: true,
             provider: "helium".into(),
             model: "".into(),
             key: "fn".into(),
@@ -168,6 +170,8 @@ impl Session {
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Row {
+    pub handsfree: Option<bool>,
+    pub total_ms: Option<u64>,
     pub command: Option<crate::commands::Intent>,
     pub id: u64,
     pub app: String,

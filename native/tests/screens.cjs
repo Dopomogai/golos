@@ -466,6 +466,13 @@ if (en) {
         .getByText(en ? /Edited in the original field/ : /Виправлено в треді/)
         .count(),
     );
+    await p.evaluate(() => {
+      state.updateAvailable = true;
+      render();
+    });
+    assert.equal(await p.locator(".notice [data-a=updates]").count(), 1);
+    await p.locator(".notice [data-a=updates]").click();
+    assert.equal((await p.evaluate(() => events.at(-1))).action, "updates");
     assert.deepEqual(errors, []);
     console.log(
       "6 screens x 2 viewports, 6 providers, edit, approve and save OK",
@@ -482,7 +489,7 @@ if (en) {
 <rect x="26" y="80" width="628" height="233" stroke="#141413" fill="#faf8f3"/>
 <path fill="#e8cf3a" stroke="#1b1d22" stroke-width="3" d="M291 177H355V162H368V174H381V186H394V198H381V210H368V222H355V207H291Z"/>
 <text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">${en ? "Drag Golos into Applications" : "Перетягніть Golos до Applications"}</text>
-<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 12</text></svg>`;
+<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 13</text></svg>`;
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs

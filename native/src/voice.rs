@@ -22,7 +22,7 @@ impl App {
     pub(super) fn arm(&mut self) -> Result<()> {
         if self.voice.armed_until != 0 {
             if self.voice.by_voice {
-                let _ = self.handle(Action::Abort);
+                let _ = self.handle(Action::Interrupted);
             } else {
                 self.disarm();
             }
@@ -85,7 +85,11 @@ impl App {
             let age = t.saturating_sub(self.started);
             if age >= 60_000 || (age >= 8000 && self.mic.as_ref().is_some_and(|m| !m.has_speech()))
             {
-                let _ = self.handle(Action::Abort);
+                let _ = self.handle(if age >= 60_000 {
+                    Action::Interrupted
+                } else {
+                    Action::Abort
+                });
                 return;
             }
         }
@@ -97,7 +101,7 @@ impl App {
             || self.permissions["ax"] != true
         {
             if self.voice.by_voice {
-                let _ = self.handle(Action::Abort);
+                let _ = self.handle(Action::Interrupted);
             } else {
                 self.disarm();
             }
@@ -154,6 +158,7 @@ impl App {
         }
     }
     pub(super) fn standalone(&mut self, action: Intent) -> Result<()> {
+        self.retire_capture(true);
         self.voice.by_voice = false;
         self.locked = false;
         self.phase = 0;

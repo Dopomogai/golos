@@ -166,6 +166,7 @@ pub fn message(uk: &str, english: bool) -> &str {
  "Кнопку натиснуто"=>"Button pressed",
  "Дію не виконано. Перевірте вікно"=>"Action skipped. Check the window",
  "Дію збережено"=>"Action saved",
+ "Запис перервано. Відкрийте Тред і натисніть «Повторити»."=>"Recording interrupted. Open Thread and choose Retry.",
  _ => uk,
     }
 }

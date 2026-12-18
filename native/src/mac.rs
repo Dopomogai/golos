@@ -483,7 +483,7 @@ extern "C" fn keyboard(_: Ptr, kind: u32, event: Ptr, _: Ptr) -> Ptr {
         use crate::app::{enqueue, Action};
         if kind >= 0xfffffffe {
             reset();
-            enqueue(Action::Abort);
+            enqueue(Action::Interrupted);
             return event;
         }
         if event.is_null() {

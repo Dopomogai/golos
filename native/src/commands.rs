@@ -68,11 +68,21 @@ impl Default for Settings {
     }
 }
 fn normalize(text: &str) -> String {
-    text.to_lowercase()
+    let folded = text.to_lowercase();
+    let key = folded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    // The spoken brand name has two spellings. Only normalize the prefix.
+    match key
+        .strip_prefix("golos ")
+        .or_else(|| key.strip_prefix("голос "))
+    {
+        Some("надсилай") => "голос відправляй".into(),
+        Some(tail) => format!("голос {tail}"),
+        None => key,
+    }
 }
 impl Settings {
     pub fn upgrade(&mut self) {
@@ -149,6 +159,7 @@ struct Detector {
     checked: usize,
     timeout_sent: usize,
     has_body: bool,
+    previous_voice: bool,
 }
 pub(crate) fn voiced(chunk: &[f32]) -> bool {
     chunk.iter().map(|x| x * x).sum::<f32>() > chunk.len() as f32 * 0.006f32.powi(2)
@@ -157,13 +168,17 @@ impl Detector {
     fn advance(&mut self, samples: &[f32], rate: usize) {
         let frame = rate / 50;
         for block in samples[self.cursor..].chunks_exact(frame) {
-            if voiced(block) {
-                if self.last == 0 || self.cursor - self.last >= rate * 3 / 5 {
+            let speech = voiced(block);
+            // Ignore isolated 20 ms peaks in an otherwise quiet gap.
+            if speech && self.previous_voice {
+                let onset = self.cursor - frame;
+                if self.last == 0 || onset.saturating_sub(self.last) >= rate / 2 {
                     self.has_body = self.last != 0;
-                    self.start = self.cursor;
+                    self.start = onset;
                 }
                 self.last = self.cursor + frame;
             }
+            self.previous_voice = speech;
             self.cursor += frame;
         }
     }
@@ -177,6 +192,9 @@ impl Detector {
             return None;
         }
         Some(self.start.saturating_sub(rate / 6)..self.last + rate * 2 / 5)
+    }
+    fn turbo_range(&self, rate: usize) -> std::ops::Range<usize> {
+        self.start.saturating_sub(rate * 7 / 20)..self.last + rate * 9 / 25
     }
     fn quiet(&self, seconds: u8, rate: usize) -> bool {
         seconds != 0
@@ -210,7 +228,11 @@ fn recognize_pcm(
         ("uk","Голос, готово. Голос, скасуй. Голос, зроби списком. Голос, коротше. Голос, англійською.")
     };
     let hint = if wake && !en { "Голос." } else { hint };
-    let mut child = Command::new(crate::find_bin("whisper-cli", "GOLOS_WHISPER")?)
+    let mut command = Command::new(crate::find_bin("whisper-cli", "GOLOS_WHISPER")?);
+    if model.ends_with("ggml-large-v3-turbo.bin") {
+        command.args(["-bs", "1", "-bo", "1", "-nf"]);
+    }
+    let mut child = command
         .args([
             "-m", model, "-nt", "-np", "-l", lang, "--prompt", hint, "-of", "golos", "-f", "-",
         ])
@@ -274,6 +296,12 @@ impl Listener {
         thread::spawn(move || {
             let mut detector = Detector::default();
             let model = model();
+            let turbo = (!config.en && config.phrases.values().any(|p| !p.trim().is_empty()))
+                .then(crate::recognizer::turbo)
+                .flatten();
+            let mut worker = turbo
+                .as_ref()
+                .and_then(|_| crate::recognizer::Worker::start());
             while !stop.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(65));
                 let Some(source) = samples.get() else {
@@ -299,14 +327,31 @@ impl Listener {
                     continue;
                 };
                 let cut = if detector.has_body { range.start } else { 0 };
-                let clip = buffer[range].to_vec();
+                let clip = buffer[if turbo.is_some() {
+                    detector.turbo_range(rate)
+                } else {
+                    range
+                }]
+                .to_vec();
                 drop(buffer);
                 if config.phrases.values().all(|p| p.trim().is_empty()) {
                     continue;
                 }
-                let recognized = model.as_deref().and_then(|m| {
-                    decode(m, config.en, &audio::wav(&clip, source.rate).ok()?, &stop)
-                });
+                let recognized = worker
+                    .as_ref()
+                    .and_then(|w| w.decode(&clip, rate, &stop))
+                    .or_else(|| {
+                        worker = None;
+                        let wav = audio::wav(&clip, source.rate).ok()?;
+                        turbo
+                            .as_deref()
+                            .and_then(|m| decode(m, false, &wav, &stop))
+                            .or_else(|| {
+                                model
+                                    .as_deref()
+                                    .and_then(|m| decode(m, config.en, &wav, &stop))
+                            })
+                    });
                 let Some(text) = recognized else {
                     let _ = tx.send(Err("Команди недоступні. Завершіть запис клавішею.".into()));
                     break;
@@ -327,9 +372,13 @@ impl Listener {
         let Ok(hit) = event else { return Some(event) };
         let source = self.samples.get()?;
         let buffer = source.data.lock().ok()?;
+        let mut consecutive = 0;
         if buffer[hit.checked..]
-            .chunks(source.rate as usize / 50)
-            .any(voiced)
+            .chunks_exact(source.rate as usize / 50)
+            .any(|frame| {
+                consecutive = if voiced(frame) { consecutive + 1 } else { 0 };
+                consecutive >= 3
+            })
         {
             return None;
         }
@@ -367,7 +416,13 @@ mod tests {
         assert!(!c.active("exact", false));
         assert!(!c.active("clean", true));
         assert_eq!(c.recognize("ГОЛОС, готово!"), Some(Intent::Done));
+        assert_eq!(c.recognize("Golos, готово."), Some(Intent::Done));
+        assert_eq!(c.recognize("Golos, відправляй!"), Some(Intent::Send));
+        assert_eq!(c.recognize("Голос, надсилай"), Some(Intent::Send));
         for bad in [
+            "Golos, не надсилай",
+            "Наприклад, Golos, готово",
+            "Golos, готово. Golos, готово.",
             "Голос, не відправляй",
             "Коли кажу Голос відправляй",
             "Голос відправляй наступного разу",
@@ -574,6 +629,38 @@ mod worker_tests {
         assert_eq!(hit.cut, Some(0));
     }
     #[test]
+    #[ignore = "local replay of an isolated command fixture, no actions or transcripts logged"]
+    fn offline_replay() {
+        let path = std::path::PathBuf::from(std::env::var_os("GOLOS_REPLAY").unwrap());
+        let worker = crate::recognizer::Worker::start().unwrap();
+        for (i, expected) in [Intent::Done, Intent::Cancel, Intent::Shorten, Intent::Send]
+            .iter()
+            .enumerate()
+        {
+            let mut f = hound::WavReader::open(&path).unwrap();
+            assert_eq!(f.spec().sample_rate, 16000);
+            let ends = std::env::var("GOLOS_END_MS").unwrap();
+            let end = ends.split(',').nth(i).unwrap().parse::<usize>().unwrap();
+            let mut samples = f
+                .samples::<i16>()
+                .take(end * 16)
+                .map(|x| x.unwrap() as f32 / 32768.)
+                .collect::<Vec<_>>();
+            samples.extend(vec![0.; 16000]);
+            let mut d = Detector::default();
+            d.advance(&samples, 16000);
+            d.candidate(16000).unwrap();
+            let range = d.turbo_range(16000);
+            let start = Instant::now();
+            let phrase = worker
+                .decode(&samples[range], 16000, &AtomicBool::new(false))
+                .unwrap();
+            let result = Settings::default().recognize(&phrase);
+            println!("{i} {:?} in {:?}", result, start.elapsed());
+            assert_eq!(result, Some(*expected));
+        }
+    }
+    #[test]
     fn silence_is_one_shot_and_never_requests_send() {
         let mut x = vec![0.1; 16000];
         x.extend(vec![0.; 16000 * 4]);
@@ -653,7 +740,7 @@ fn wake_match(text: &str, en: bool) -> bool {
     !text.contains(['?', '"', '«', '»', '“', '”', '\n'])
         && normalize(text)
             == if en {
-                "golos listen"
+                "голос listen"
             } else {
                 "голос слухай"
             }
@@ -676,7 +763,7 @@ impl Standby {
                 let rate = src.rate as usize;
                 let Ok(mut data) = src.data.lock() else { break };
                 detector.advance(&data, rate);
-                if detector.cursor.saturating_sub(detector.last) >= rate * 2 / 5 {
+                if detector.cursor.saturating_sub(detector.last) >= rate / 2 {
                     let range = detector.candidate(rate);
                     let whole = std::mem::take(&mut *data);
                     drop(data);

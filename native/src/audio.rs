@@ -171,15 +171,19 @@ pub(crate) fn wav(samples: &[f32], rate: u32) -> Result<Vec<u8>> {
         sample_format: hound::SampleFormat::Int,
     };
     let mut out = hound::WavWriter::new(&mut dst, spec).map_err(|_| "WAV")?;
-    for i in 0..n {
-        let a = i * rate as usize / 16000;
-        let b = ((i + 1) * rate as usize / 16000).max(a + 1);
-        let x = samples[a..b].iter().sum::<f32>() / (b - a) as f32;
-        out.write_sample((x.clamp(-1., 1.) * 32767.) as i16)
-            .map_err(|_| "PCM")?
+    for x in pcm(samples, rate as usize) {
+        out.write_sample(x).map_err(|_| "PCM")?;
     }
     out.finalize().map_err(|_| "WAV")?;
     Ok(dst.into_inner())
+}
+pub(crate) fn pcm(samples: &[f32], rate: usize) -> impl Iterator<Item = i16> + '_ {
+    (0..samples.len() * 16000 / rate).map(move |i| {
+        let a = i * rate / 16000;
+        let b = ((i + 1) * rate / 16000).max(a + 1);
+        let x = samples[a..b].iter().sum::<f32>() / (b - a) as f32;
+        (x.clamp(-1., 1.) * 32767.) as i16
+    })
 }
 #[test]
 fn rates() {
