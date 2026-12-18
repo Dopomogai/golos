@@ -681,7 +681,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 15</span>
+    <span id="version">0.4.0 · alpha 16</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -1048,6 +1048,9 @@
               "</div><p>" +
               esc(r.edit || r.text) +
               "</p>" +
+              (r.delivery
+                ? '<p class="hint" data-delivery>' + esc(r.delivery) + "</p>"
+                : "") +
               (r.error
                 ? '<div class="notice" role="status">' + esc(r.error) + "</div>"
                 : "") +

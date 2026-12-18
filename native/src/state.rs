@@ -173,6 +173,8 @@ pub struct Row {
     pub handsfree: Option<bool>,
     pub total_ms: Option<u64>,
     pub command: Option<crate::commands::Intent>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub delivery: String,
     pub id: u64,
     pub app: String,
     pub provider: String,

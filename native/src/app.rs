@@ -374,6 +374,9 @@ impl App {
         data["notice"] = json!(crate::locale::notice(&self.last_notice, self.state.english));
         if self.state.english {
             for row in data["rows"].as_array_mut().unwrap() {
+                if let Some(note) = row["delivery"].as_str() {
+                    row["delivery"] = json!(crate::locale::notice(note, true));
+                }
                 if let Some(e) = row["error"].as_str().filter(|e| !e.is_empty()) {
                     row["error"] = json!(crate::locale::notice(e, true));
                 }
@@ -402,12 +405,30 @@ impl App {
         }
         self.sync()
     }
+    fn record_delivery(&mut self, row_id: u64, notice: &str) {
+        self.last_notice = notice.into();
+        if let Some(row) = self
+            .state
+            .rows
+            .iter_mut()
+            .find(|row| row.id == row_id && row.command == Some(Intent::Send))
+        {
+            row.delivery = notice.into();
+            self.persist();
+        } else {
+            self.sync();
+        }
+    }
     fn clear_draft(&mut self) {
         if self.voice.pending.take().is_some() {
             self.ui.offer_send(None);
             self.ui.label("◉", "Golos");
         }
-        if self.draft.take().is_some() {
+        if let Some(draft) = self.draft.take() {
+            self.record_delivery(
+                draft.row_id,
+                "Надсилання скасовано або час підтвердження минув.",
+            );
             self.ui.offer_send(None);
             self.ui.label("◉", "Golos");
         }
@@ -417,6 +438,7 @@ impl App {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
+        let row_id = draft.row_id;
         let (label, notice) = match draft.poll_auto(t) {
             Wait => return,
             Pressed => ("↗ ✓", "Натиснуто кнопку надсилання. Перевірте чат."),
@@ -426,7 +448,7 @@ impl App {
                 } else {
                     "Вручну"
                 },
-                "Чернетка залишилась у полі. Надішліть її вручну.",
+                draft.reason,
             ),
             Uncertain => ("↗ !", "Надсилання не підтверджено. Перевірте чат."),
         };
@@ -434,7 +456,7 @@ impl App {
         self.phase = 4;
         self.hide = t + 4000;
         self.ui.label(label, notice);
-        self.show(notice, false);
+        self.record_delivery(row_id, notice);
     }
     fn finish(&mut self, mut row: Row, ok: bool) {
         self.busy = false;
@@ -450,12 +472,18 @@ impl App {
             self.hide = now() + 1100;
             self.ui.label("✓", "Вставлено");
             if row.command == Some(Intent::Send) {
-                self.last_notice = "Чернетка залишилась у полі. Надішліть її вручну.".into();
+                self.last_notice = if self.target.as_ref().is_some_and(Target::supports_send) {
+                    "Поле не було порожнім або його не вдалося перевірити."
+                } else {
+                    "У цій програмі надішліть повідомлення вручну."
+                }
+                .into();
                 if self.practice {
                     self.last_notice = "Вправа завершена. Надсилання імітовано.".into();
                 } else if let (Some(t), Some((initial, automatic))) =
                     (self.target.as_mut(), self.command_window.take())
                 {
+                    self.last_notice = "Надсилання зупинено. Перевірте вікно й поле.".into();
                     t.load_title();
                     if !initial.is_empty() && t.title == initial && t.matches() && t.supports_send()
                     {
@@ -469,6 +497,8 @@ impl App {
                             self.last_notice = "Підтвердьте надсилання в меню Golos".into();
                         }
                         self.draft = Some(mac::Draft {
+                            row_id: row.id,
+                            reason: "Вставлення не підтверджено. Перевірте текст.",
                             target: self.target.take().unwrap(),
                             text: row.text.clone(),
                             expires: at + if automatic { 2000 } else { 15000 },
@@ -476,6 +506,7 @@ impl App {
                         });
                     }
                 }
+                row.delivery = self.last_notice.clone();
                 if !self.practice && self.draft.is_none() {
                     self.hide = now() + 4500;
                     let label = if self.state.english {
@@ -604,7 +635,7 @@ impl App {
                 || !self
                     .target
                     .as_ref()
-                    .is_some_and(|t| t.matches() && t.value().is_empty()))
+                    .is_some_and(|t| t.matches() && t.composer_empty()))
         {
             self.command_window = None;
         }
@@ -1208,7 +1239,7 @@ impl App {
                                 t.load_title();
                                 let automatic = c.commands.auto_send;
                                 if !self.voice.by_voice
-                                    && (!automatic || (t.editable() && t.value().is_empty()))
+                                    && (!automatic || (t.editable() && t.composer_empty()))
                                 {
                                     self.command_window = Some((t.title.clone(), automatic));
                                 }
@@ -1308,16 +1339,18 @@ impl App {
                     }
                     if let Some(draft) = self.draft.take() {
                         self.ui.offer_send(None);
+                        let row_id = draft.row_id;
                         let ok = draft.confirm();
                         self.ui.label("◉", "Golos");
-                        self.show(
-                            if ok {
-                                "Натиснуто кнопку надсилання. Перевірте чат."
-                            } else {
-                                "Надсилання не підтверджено. Перевірте чат."
-                            },
-                            !ok,
-                        )
+                        let notice = if ok {
+                            "Натиснуто кнопку надсилання. Перевірте чат."
+                        } else {
+                            "Надсилання не підтверджено. Перевірте чат."
+                        };
+                        self.record_delivery(row_id, notice);
+                        if !ok {
+                            self.show(notice, true);
+                        }
                     }
                 }
                 7 => {

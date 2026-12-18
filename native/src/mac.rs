@@ -246,6 +246,21 @@ impl Target {
             .map(|f| unsafe { text(f.0, "AXValue") })
             .unwrap_or_default()
     }
+    // A missing AXValue is not proof that a composer is empty.
+    fn composer_value(&self) -> Option<String> {
+        let field = self.field.as_ref()?;
+        if secure(field) {
+            return None;
+        }
+        unsafe {
+            let value = attr(field.0, "AXValue")?;
+            (CFGetTypeID(value.0) == CFStringGetTypeID())
+                .then(|| (&*(value.0 as *const NSString)).to_string())
+        }
+    }
+    pub fn composer_empty(&self) -> bool {
+        composer_matches(&self.bundle_id(), self.composer_value().as_deref(), "")
+    }
     pub fn selection(&self) -> String {
         self.field
             .as_ref()
@@ -842,7 +857,47 @@ pub fn check_insertion() {
 
 // Both delivery modes require a fresh check of the destination.
 // Never synthesize Return or search other windows for a substitute button.
+// Codex exposes a paragraph terminator even in an empty AXTextArea.
+// Permit exactly one trailing LF there, keeping user whitespace significant.
+fn composer_matches(bundle: &str, value: Option<&str>, expected: &str) -> bool {
+    value.is_some_and(|actual| {
+        actual == expected
+            || (bundle == "com.openai.codex" && actual.strip_suffix('\n') == Some(expected))
+    })
+}
+
+#[test]
+fn codex_composer_preserves_everything_but_one_ax_terminator() {
+    let app = "com.openai.codex";
+    for empty in ["", "\n"] {
+        assert!(composer_matches(app, Some(empty), ""));
+    }
+    for v in [
+        None,
+        Some(" "),
+        Some("\n\n"),
+        Some("old\n"),
+        Some("\u{200b}"),
+    ] {
+        assert!(!composer_matches(app, v, ""));
+    }
+    let sent = "Привіт!\nДругий абзац.";
+    assert!(composer_matches(app, Some(sent), sent));
+    let with_lf = format!("{sent}\n");
+    assert!(composer_matches(app, Some(&with_lf), sent));
+    assert!(!composer_matches("com.openai.chat", Some(&with_lf), sent));
+    for v in [
+        format!("{sent} \n"),
+        format!("x{sent}\n"),
+        format!("{sent}\n\n"),
+    ] {
+        assert!(!composer_matches(app, Some(&v), sent));
+    }
+}
+
 pub struct Draft {
+    pub row_id: u64,
+    pub reason: &'static str,
     pub target: Target,
     pub text: String,
     pub expires: u64,
@@ -903,14 +958,18 @@ impl Draft {
     fn attempt(&mut self) -> Delivery {
         use Delivery::*;
         let t = &mut self.target;
+        self.reason = "Надсилання зупинено. Перевірте вікно й поле.";
         if self.expires <= crate::state::now() || !t.matches() || self.text.trim().is_empty() {
             return Manual;
         }
-        let current = t.value();
-        if current.is_empty() {
+        let bundle = t.bundle_id();
+        let current = t.composer_value();
+        if composer_matches(&bundle, current.as_deref(), "") {
+            self.reason = "Вставлення не підтверджено. Перевірте текст.";
             return Wait;
         }
-        if current != self.text {
+        if !composer_matches(&bundle, current.as_deref(), &self.text) {
+            self.reason = "Текст поля не збігається з диктуванням.";
             return Manual;
         }
         let title = t.title.clone();
@@ -931,6 +990,7 @@ impl Draft {
             if CFGetTypeID(children.0) != CFArrayGetTypeID() || CFArrayGetCount(children.0) > 24 {
                 return Manual;
             }
+            self.reason = "Не вдалося визначити єдину кнопку надсилання.";
             let mut button = None;
             let mut has_field = false;
             for i in 0..CFArrayGetCount(children.0) {
@@ -953,14 +1013,16 @@ impl Draft {
                 return Manual;
             }
             let Some(node) = button else { return Wait };
+            self.reason = "Кнопка надсилання неактивна.";
             if !attr(node, "AXEnabled").is_some_and(|v| CFEqual(v.0, kCFBooleanTrue)) {
                 return Wait;
             }
+            self.reason = "Під час надсилання змінилося поле або текст.";
             let mut pid = 0;
             if AXUIElementGetPid(node, &mut pid) != 0
                 || pid != t.pid
                 || !t.matches()
-                || t.value() != self.text
+                || !composer_matches(&bundle, t.composer_value().as_deref(), &self.text)
             {
                 return Manual;
             }
@@ -1002,6 +1064,8 @@ fn local_send_exercise_presses_once_even_after_an_ambiguous_result() {
         assert_eq!(presses, 1);
     }
     let mut draft = Draft {
+        row_id: 1,
+        reason: "",
         target: Target::fixture(),
         text: "demo".into(),
         expires: 500,
@@ -1016,8 +1080,13 @@ fn local_send_exercise_presses_once_even_after_an_ambiguous_result() {
 fn only_explicit_send_buttons() {
     assert!(send_label("Надіслати повідомлення"));
     assert!(!send_label("Resend"));
+    assert!(!send_label("Start voice chat"));
+    assert!(!send_label("Stop"));
+    assert!(!send_label("Dictate"));
     assert!(!send_label("Send money"));
     assert!(!Draft {
+        row_id: 1,
+        reason: "",
         target: Target::fixture(),
         text: "demo".into(),
         expires: 0,
