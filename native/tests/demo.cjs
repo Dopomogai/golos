@@ -94,8 +94,22 @@ console.log("duration", total / 20);
   try {
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     await p.setContent(`<style>
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;background:radial-gradient(ellipse at 75% 50%,#233e5a,#090f1a 73%);color:#eff5ff}header,footer{position:absolute;left:53px;right:53px;display:flex;justify-content:space-between;align-items:center}header{top:41px;font-weight:700;font-size:27px;letter-spacing:-1px}span{font-size:13px;letter-spacing:2px;color:#baff68;font-weight:600}footer{bottom:42px;color:#879dbb;font-size:15px}#copy{position:absolute;left:53px;top:258px;width:350px}h1{font-size:51px;font-weight:660;line-height:1.06;letter-spacing:-2px;margin:19px 0}p{font-size:23px;line-height:1.4;margin:0;color:#c0d1eb}img{position:absolute;width:779px;right:54px;top:50%;transform:translateY(-50%);box-shadow:0 25px 60px #0005;border-radius:15px}#voice{position:absolute;top:168px;left:163px;width:954px;text-align:center}#field{border:1px solid #7891b84d;border-radius:26px;margin-top:29px;background:#102038;padding:36px;font-size:37px;letter-spacing:-.5px;text-align:left;line-height:1.38;min-height:180px}canvas{position:absolute;top:0;left:225px;width:830px;height:48px}#bar{height:4px;background:#baff68;position:absolute;bottom:0}strong{color:#ff9e5a}#field i{display:inline-block;border-right:3px solid #baff68;height:43px;vertical-align:middle}</style>
-<header>golos <span>RUST PREVIEW　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;background:#f4f1ea;color:#141413}
+header,footer{position:absolute;display:flex;justify-content:space-between;align-items:center}
+header{top:0;left:0;right:0;padding:0 46px;height:62px;background:#2f3a8f;color:#e9e6dc}
+header span{background:#e8cf3a;color:#141413;padding:5px 9px}
+span{font:700 14px Menlo,monospace;letter-spacing:1px;color:#2f3a8f}
+footer{bottom:30px;left:50px;right:50px;color:#555760;font:15px Menlo,monospace;border-top:2px solid #141413;padding-top:15px}
+#copy{position:absolute;left:50px;top:248px;width:348px}
+h1{font-size:49px;font-weight:760;line-height:1.08;letter-spacing:-1px;margin:20px 0}
+p{font-size:22px;line-height:1.4;margin:0;color:#44444a}
+img{position:absolute;width:779px;right:54px;top:50%;transform:translateY(-50%);box-shadow:5px 5px #141413;border:2px solid #141413}
+#voice{position:absolute;top:168px;left:163px;width:954px;text-align:center}
+#field{border:2px solid #141413;box-shadow:4px 4px #141413;margin-top:29px;background:#faf8f3;padding:36px;font-size:37px;letter-spacing:-.5px;text-align:left;line-height:1.38;min-height:180px}
+canvas{position:absolute;top:0;left:225px;width:830px;height:48px}
+#bar{height:7px;background:#2f3a8f;position:absolute;bottom:0}
+#field i{display:inline-block;border-right:3px solid #2f3a8f;height:43px;vertical-align:middle}</style>
+<header>${fs.readFileSync("ui/product.svg", "utf8").replace("<svg ", '<svg width="116" height="28" ')} <span>ALPHA 3　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
     await p.evaluate(
       async ({ shots, parts, frames, total, phrase }) => {
         const $ = (x) => document.querySelector(x),
@@ -140,7 +154,7 @@ console.log("duration", total / 20);
                 "rgba(" + [r * 255, g * 255, b * 255, a].join(",") + ")";
               for (let x of [178 - 7 * idx, 371 + 7 * idx]) {
                 c.beginPath();
-                c.roundRect(x, (32 - h) / 2, 4, h, 2);
+                c.rect(x, (32 - h) / 2, 4, h);
                 c.fill();
               }
             }
