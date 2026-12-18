@@ -11,13 +11,19 @@ dmg="Golos-Rust-$version-arm64.dmg"
 for item in "$dmg" "$dmg.sha256"; do
   [[ -f "$source_dir/$item" && ! -L "$source_dir/$item" ]]
 done
+[[ ! -e "$out" && ! -L "$out" ]]
+# Fail before creating any candidate assets if the source checksum is invalid.
+(
+  cd "$source_dir"
+  shasum -a 256 "$dmg" | cmp - "$dmg.sha256"
+  hdiutil verify "$dmg" >/dev/null
+)
 mkdir "$out"
 install -m 644 "$source_dir/$dmg" "$out/$dmg"
 install -m 644 ../LICENSE "$out/LICENSE.txt"
 (
   cd "$out"
-  shasum -a 256 "$dmg" > SHA256SUMS.txt
-  cmp SHA256SUMS.txt "$source_dir/$dmg.sha256"
+  install -m 644 "$source_dir/$dmg.sha256" SHA256SUMS.txt
   shasum -a 256 -c SHA256SUMS.txt
   hdiutil verify "$dmg" >/dev/null
 )
