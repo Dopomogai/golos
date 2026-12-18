@@ -503,6 +503,8 @@ def _class():
             )
             cfg = self.app_controller.cfg
             backend = cfg.get("stt", {}).get("backend", "openrouter")
+            if backend == "helium":
+                return True
             if backend == "openrouter":
                 return bool(get_api_key(cfg))
             if backend == "mlx":

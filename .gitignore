@@ -21,3 +21,5 @@ dist/
 
 # OS junk
 .DS_Store
+
+/helium/target/

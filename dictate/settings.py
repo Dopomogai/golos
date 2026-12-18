@@ -388,6 +388,7 @@ def build_settings_window(app_controller):
             if self is None:
                 return None
             self.app_controller = ctl
+            self._helium = ctl.cfg.get("stt", {}).get("backend") == "helium"
             self._records = []
             self._suggestions = []
             self._terms = []
@@ -399,6 +400,25 @@ def build_settings_window(app_controller):
             self._load_dictionary_files()
             self._load_history()
             self._load_suggestions()
+            if self._helium:
+                self.window.setTitle_("golos · Gemini Helium via Antigravity")
+                self.backend_popup.addItemWithTitle_("helium")
+                self.backend_popup.selectItemWithTitle_("helium")
+                self.stt_model_combo.setStringValue_("gemini-helium-low")
+                self.fmt_model_combo.setStringValue_("Same request as audio")
+                self.key_field.setStringValue_("")
+                self.llm_checkbox.setTitle_("One-pass formatting is included")
+                self.llm_checkbox.setState_(1)
+                self.fast_checkbox.setState_(0)
+                self.prompt_text.setString_("Helium uses its own speech keyboard instructions.")
+                self.prompt_text.setEditable_(False)
+                self.learning_prompt_text.setEditable_(False)
+                for control in (self.backend_popup, self.stt_model_combo, self.lang_field,
+                                self.local_model_button, self.fmt_model_combo, self.key_field,
+                                self.llm_checkbox, self.fast_checkbox, self.answer_checkbox,
+                                self.audio_checkbox, self.reviewer_checkbox, self.reviewer_audio_checkbox,
+                                self.reviewer_model_combo, self.reviewer_conf_field):
+                    control.setEnabled_(False)
             return self
 
         # -- construction --------------------------------------------------
@@ -674,6 +694,10 @@ def build_settings_window(app_controller):
             flags = {key: bool(cb.state()) for key, cb in self._ctx_boxes.items()}
             try:
                 update_config({"context": flags})
+                if self._helium:
+                    self.app_controller.apply_settings()
+                    self.prompt_status.setStringValue_("Context preferences saved.")
+                    return
                 update_config({"formatting": {
                     "answer_questions": bool(self.answer_checkbox.state()),
                     "send_audio": bool(self.audio_checkbox.state())}})
@@ -687,6 +711,9 @@ def build_settings_window(app_controller):
             self.prompt_status.setStringValue_("Saved.")
 
         def resetPrompt_(self, sender):
+            if self._helium:
+                self.prompt_status.setStringValue_("Unavailable in Helium preview.")
+                return
             from dictate_core.formatter import DEFAULT_TEMPLATE, _prompt_file_path
             self.prompt_text.setString_(DEFAULT_TEMPLATE)
             fmt = self.app_controller.cfg.get("formatting", {})
@@ -802,6 +829,9 @@ def build_settings_window(app_controller):
             self.learning_prompt_text.setString_(text)
 
         def saveLearning_(self, sender):
+            if self._helium:
+                self.learning_status.setStringValue_("Unavailable in Helium preview.")
+                return
             from dictate_core.learning_reviewer import (
                 DEFAULT_MIN_CONFIDENCE,
                 prompt_file_path,
@@ -829,6 +859,9 @@ def build_settings_window(app_controller):
             self.learning_status.setStringValue_("Saved.")
 
         def resetLearningPrompt_(self, sender):
+            if self._helium:
+                self.learning_status.setStringValue_("Unavailable in Helium preview.")
+                return
             from dictate_core.learning_reviewer import (
                 DEFAULT_REVIEWER_PROMPT,
                 prompt_file_path,
@@ -1301,7 +1334,9 @@ def build_settings_window(app_controller):
                         self.restore_clipboard_checkbox.state()),
                 },
             }
-            if backend == "openrouter":
+            if self._helium:
+                updates = {k: updates[k] for k in ("bubble", "hotkey", "insert")}
+            elif backend == "openrouter":
                 updates["stt.openrouter"] = {"model": self.stt_model_combo.stringValue()}
             else:
                 updates["stt"]["mlx_model"] = self.stt_model_combo.stringValue()
@@ -1314,6 +1349,9 @@ def build_settings_window(app_controller):
             self.status_label.setStringValue_("Saved.")
 
         def refreshModels_(self, sender):
+            if self._helium:
+                self.status_label.setStringValue_("Unavailable in Helium preview.")
+                return
             self.status_label.setStringValue_("Fetching models…")
             key = self.key_field.stringValue() or \
                 get_api_key(self.app_controller.cfg)

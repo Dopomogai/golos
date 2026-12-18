@@ -13,6 +13,8 @@ import logging
 import threading
 import time
 
+from .helium import Helium, capture_window, chat_context, runtime_backend
+
 log = logging.getLogger(__name__)
 
 
@@ -101,6 +103,7 @@ class AppController:
         self._pipeline_coord = threading.Lock()
         self._pipeline_owner = None   # None | "live" | "history_retry"
         self._context = {"app_name": "", "bundle_id": "", "window_title": ""}
+        self._window_image = None
         self._fmt_context = {}           # formatter-facing, toggle-filtered
         self._settings = None        # settings window controller, built lazily
         # {ts, app_name, bundle_id, pid, raw, final, audio_path?}
@@ -386,9 +389,10 @@ class AppController:
         startup (needs a restart to change).
         """
         from .config import load_config
-        from .stt import make_backend
+        if isinstance(self.stt, Helium):
+            self.stt.cancel()
         self.cfg = load_config()
-        self.stt = make_backend(self.cfg, _env_key)
+        self.stt = runtime_backend(self.cfg, _env_key)
         self.formatter.configure(self.cfg, self.dictionary_terms, self.corrections)
         self.bubble.set_sensitivity(
             self.cfg.get("bubble", {}).get("sensitivity", 1.0))
@@ -420,16 +424,24 @@ class AppController:
             log.error("Could not start recording (Microphone permission?): %s", e)
             return
         self._cancel_requested = False
-        self._fmt_context_ready.clear()
+        self._fmt_context_ready = threading.Event()
+        self._context, self._fmt_context, self._window_image = {}, {}, None
+        if isinstance(self.stt, Helium):
+            self.stt.prepare()
+            # Pin the destination before slow edit capture or window traversal.
+            from .helium import current_pid
+            self._context["pid"] = current_pid()
         self._set_state(mode)
-        threading.Thread(target=self._prepare_context, daemon=True).start()
+        ready = self._fmt_context_ready
+        threading.Thread(target=lambda: self._prepare_context(ready), daemon=True).start()
 
-    def _prepare_context(self):
+    def _prepare_context(self, ready=None):
         """Worker thread: edit-capture from the previous insertion + formatter
         context. self._context is for LOCAL use (history, learning);
         self._fmt_context is what the formatter receives — filtered by the
         [context] sharing toggles."""
         from .learning import capture_edit
+        ready = ready or self._fmt_context_ready
         try:
             pairs = capture_edit(self)
             if pairs:
@@ -439,19 +451,36 @@ class AppController:
         try:
             from .context import frontmost_context
             context = frontmost_context()
+            if ready is not self._fmt_context_ready:
+                return
+            direct = isinstance(self.stt, Helium)
+            if direct:
+                from .helium import secure_field
+                if (not context.get("pid") or context.get("pid") != self._context.get("pid")
+                        or secure_field(context["pid"])):
+                    return
             self._context = context
             fmt_context = dict(context)
             fmt_context.pop("pid", None)  # local bookkeeping, never prompt data
             if self.cfg.get("context", {}).get("enabled", True):
                 try:
                     from .providers import gather_context
+                    flags = self.cfg.get("context", {})
+                    if direct:
+                        # The keyboard never needs browser URLs, Finder paths or repo scans.
+                        flags = dict(flags, browser=False, finder=False, vscode=False)
                     fmt_context = gather_context(
                         context.get("app_name", ""),
                         context.get("bundle_id", ""),
                         context.get("window_title", ""),
-                        include_visible=bool(self.formatter.enabled),
-                        flags=self.cfg.get("context", {}),
+                        include_visible=bool(self.formatter.enabled or direct),
+                        flags=flags,
                     )
+                    if (direct and flags.get("visible_text", True)
+                            and not fmt_context.get("visible_text")):
+                        visible = chat_context(context.get("pid"))
+                        if visible:
+                            fmt_context["visible_text"] = visible
                 except Exception as e:
                     log.info("gather_context failed: %s", e)
             if not self.cfg.get("context", {}).get("enabled", True) \
@@ -459,11 +488,19 @@ class AppController:
                 # app_info=false: strip identity from the formatter context too
                 for k in ("app_name", "bundle_id", "window_title"):
                     fmt_context.pop(k, None)
-            self._fmt_context = fmt_context
+            image = None
+            if direct:
+                from .helium import current_pid
+                if ready is not self._fmt_context_ready or current_pid() != context.get("pid"):
+                    return
+                image = capture_window(self.cfg, context, fmt_context)
+            if ready is self._fmt_context_ready:
+                self._fmt_context = fmt_context
+                self._window_image = image
         except Exception as e:
             log.info("context capture failed: %s", e)
         finally:
-            self._fmt_context_ready.set()
+            ready.set()
 
     def on_escape(self):
         """Esc pressed (routed from the event tap / monitor, always passed
@@ -473,6 +510,10 @@ class AppController:
         if state in ("recording", "locked"):
             # NEVER stop the stream on the main thread (CoreAudio deadlock) —
             # flip state first, abort on a worker.
+            if isinstance(self.stt, Helium):
+                self.stt.cancel()
+                self._fmt_context_ready = threading.Event()
+                self._window_image = None
             self._set_state("idle")
             self.bubble.notice("cancelled", "warn", 1.0)
             # Zero-arg target so test stubs replacing _discard_recording keep working.
@@ -537,6 +578,10 @@ class AppController:
             # pipeline (audio after sleep is not trustworthy). Zero-arg
             # wrapper so _discard_recording stubs in tests stay valid.
             self._set_state("idle")
+            if isinstance(self.stt, Helium):
+                self.stt.cancel()
+                self._fmt_context_ready = threading.Event()
+                self._window_image = None
             discard_reason = f"wake abort ({reason})"
 
             def _wake_discard():
@@ -641,6 +686,8 @@ class AppController:
         if [formatting] send_audio is true (formatter multimodal path). The
         raw transcript leaves for stage-2 LLM formatting when enabled.
         self._fmt_context is already filtered by [context] toggles.
+        The opt-in Helium path sends one audio prompt with approved hints
+        and optional window image. It skips the formatter and cloud reviewer.
 
         Recovery: each run gets a stable run_id. Failures at STT / format /
         insert are written to history.jsonl with enough state to retry later.
@@ -661,6 +708,8 @@ class AppController:
         # Exclusive live ownership for shared STT/formatter. Short acquire
         # only — release in finally; never hold _pipeline_coord across I/O.
         if not self.try_acquire_pipeline(self.PIPELINE_LIVE):
+            if isinstance(self.stt, Helium):
+                self.stt.cancel()
             log.info("Live pipeline deferred: shared STT/formatter busy (%s).",
                      self.pipeline_owner())
             # Still stop the mic so we do not leave the stream open.
@@ -686,18 +735,27 @@ class AppController:
             append_failure, append_history, new_run_id,
         )
 
+        # Stop first so late context cannot record speech after key-up.
+        try:
+            audio = self.recorder.stop()
+        except Exception:
+            if isinstance(self.stt, Helium):
+                self.stt.cancel()
+            AppHelper.callAfter(self._idle_then_notice, "Microphone disconnected", "warn")
+            return
+        if len(audio) < 4800 or (isinstance(self.stt, Helium) and self._cancel_requested):
+            # Ignore taps shorter than 300 ms without waiting for context.
+            if isinstance(self.stt, Helium):
+                self.stt.cancel()
+            self._fmt_context_ready = threading.Event()
+            self._window_image = None
+            AppHelper.callAfter(self._set_state, "idle")
+            return
         # Wait (bounded) for the context worker — formatting wants app context,
         # but never stall the pipeline more than 3 s over it.
         if not self._fmt_context_ready.wait(timeout=3.0):
             log.info("Context gather timed out; proceeding with empty context.")
-
-        # recorder.stop() on a WORKER thread — never on main (CoreAudio deadlock).
-        audio = self.recorder.stop()
-        if len(audio) < 4800:  # < 0.3 s — accidental tap, skip everything
-            log.info("Ignored accidental tap (%.2fs of audio).",
-                     len(audio) / 16000)
-            AppHelper.callAfter(self._set_state, "idle")
-            return
+            self._fmt_context_ready = threading.Event()
 
         raw = final = ""
         audio_path = self._save_recording(audio)
@@ -709,7 +767,11 @@ class AppController:
         idle_noticed = False
         app_name = self._context.get("app_name", "")
         bundle_id = self._context.get("bundle_id", "")
-        hist_ctx = _history_context(self._fmt_context)
+        direct = isinstance(self.stt, Helium)
+        context = self._fmt_context
+        image, self._window_image = self._window_image, None
+        target_pid = self._context.get("pid")
+        hist_ctx = _history_context(context)
 
         def _write_failure(stage, error, raw_text=None, final_text=None,
                            fmt_fallback=False):
@@ -746,7 +808,11 @@ class AppController:
                 return
             prompt = ", ".join(self.dictionary_terms)
             try:
-                raw = self.stt.transcribe(audio, prompt=prompt)
+                if direct:
+                    raw = self.stt.dictate(audio, self.cfg, context, self.dictionary_terms,
+                                           self.corrections, image)
+                else:
+                    raw = self.stt.transcribe(audio, prompt=prompt)
             except Exception as e:
                 log.exception("STT failed: %s", e)
                 _write_failure(STAGE_STT, f"stt: {e}", raw_text="", final_text="")
@@ -769,7 +835,9 @@ class AppController:
             # Fast mode: short single-line dictations skip stage 2 entirely;
             # literal corrections are applied locally instead of by the LLM.
             fmt_cfg = self.cfg.get("formatting", {})
-            if (fmt_cfg.get("fast_mode") and "\n" not in raw
+            if direct:
+                final = raw
+            elif (fmt_cfg.get("fast_mode") and "\n" not in raw
                     and len(raw.split()) <= fmt_cfg.get("fast_mode_max_words", 10)):
                 from dictate_core.formatter import apply_literal_corrections
                 final = apply_literal_corrections(raw, self.corrections)
@@ -845,7 +913,12 @@ class AppController:
 
             def insert_and_flash():
                 ins_cfg = self.cfg.get("insert", {})
-                ok = insert_text(
+                # The user may have switched apps during the cloud request.
+                moved = False
+                if direct:
+                    from .helium import current_pid
+                    moved = not target_pid or current_pid() != target_pid
+                ok = not moved and insert_text(
                     snap["final"],
                     method=ins_cfg.get("method", "auto"),
                     restore_clipboard=ins_cfg.get("restore_clipboard", True),
@@ -902,7 +975,7 @@ class AppController:
                         missing_accessibility = not check_accessibility()
                     except Exception:
                         missing_accessibility = False
-                    insert_error = (
+                    insert_error = "destination app changed" if moved else (
                         "Accessibility permission missing"
                         if missing_accessibility else "insertion failed")
                     try:
@@ -923,7 +996,7 @@ class AppController:
                         )
                     except Exception as e:
                         log.warning("Could not write insert-failure history: %s", e)
-                    notice = (
+                    notice = "App changed — open History to copy" if moved else (
                         "Accessibility needed — result saved in History"
                         if missing_accessibility
                         else "couldn't insert — open History to copy")
@@ -1126,7 +1199,11 @@ class AppController:
                 from .stt import load_wav
                 audio = load_wav(str(audio_path))
                 prompt = ", ".join(self.dictionary_terms)
-                raw = self.stt.transcribe(audio, prompt=prompt) or ""
+                if isinstance(self.stt, Helium):
+                    raw = self.stt.dictate(audio, self.cfg, context, self.dictionary_terms,
+                                           self.corrections)
+                else:
+                    raw = self.stt.transcribe(audio, prompt=prompt) or ""
                 if not raw:
                     error = "stt returned empty transcript"
                     rec = append_failure(
@@ -1157,7 +1234,11 @@ class AppController:
                 target = STAGE_FORMAT
                 result_stage = STAGE_STT
 
-            if target in (STAGE_FORMAT, STAGE_STT) and raw:
+            if target == STAGE_FORMAT and isinstance(self.stt, Helium):
+                # A format-only retry has no new speech. Never send old text
+                # to the legacy formatter under the one-pass profile.
+                final = raw
+            elif target in (STAGE_FORMAT, STAGE_STT) and raw:
                 fmt_cfg = self.cfg.get("formatting", {})
                 if (fmt_cfg.get("fast_mode") and "\n" not in raw
                         and len(raw.split()) <= fmt_cfg.get(
@@ -1418,7 +1499,6 @@ def run_app(cfg):
     from .bubble import Bubble
     from .hotkeys import HotkeyMonitor
     from .recorder import Recorder
-    from .stt import make_backend
     from .formatter import Formatter
     from .config import env_key, LOCK_PATH
     from .dictionary import load_terms, load_corrections
@@ -1442,7 +1522,7 @@ def run_app(cfg):
     from .permissions import log_report
     permission_status = log_report()
 
-    stt_backend = make_backend(cfg, env_key)
+    stt_backend = runtime_backend(cfg, env_key)
     formatter = Formatter(cfg, dictionary_terms, corrections)
 
     # Warn once if send_audio is on but the model can't hear audio.
