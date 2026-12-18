@@ -147,6 +147,9 @@ pub struct Session {
     pub slow: u8,
 }
 impl Session {
+    pub fn idle_due(&self, c: &Config, elapsed: u64, editing: bool) -> bool {
+        c.provider == "helium" && !editing && elapsed >= c.idle * 1000 && self.due(c)
+    }
     pub fn due(&self, c: &Config) -> bool {
         c.continuous
             && !self.id.is_empty()
@@ -220,12 +223,12 @@ impl State {
     pub fn rotate(&mut self, reason: &str, keep: bool) {
         let old = std::mem::take(&mut self.session);
         self.recent.clear();
-        if keep && self.config.handover && self.config.history {
+        if keep && !old.id.is_empty() && self.config.handover && self.config.history {
             self.recent = self
                 .rows
                 .iter()
                 .rev()
-                .filter(|r| !r.text.is_empty() && r.session == old.id)
+                .filter(|r| r.status == "inserted" && !r.text.is_empty() && r.session == old.id)
                 .take(2)
                 .map(|r| if r.edit.is_empty() { &r.text } else { &r.edit })
                 .map(|s| s.chars().take(220).collect())
@@ -342,14 +345,71 @@ mod tests {
     }
     #[test]
     fn exact_disables_rewriting() {
-        let mut c = Config::default();
-        c.mode = "exact".into();
+        let mut c = Config {
+            mode: "exact".into(),
+            ..Config::default()
+        };
         c.skills.push("rewrite".into());
         assert_eq!(
             c.hints(&json!("secret"), &[])["style_preferences"],
             json!([])
         );
         assert!(c.hints(&json!("secret"), &[])["screen_text"].is_null());
+    }
+    #[test]
+    fn idle_gate_and_bounded_history() {
+        let mut s = State::default();
+        s.session.id = "sample".into();
+        s.session.used = Some(60);
+        s.session.size = Some(100);
+        assert!(!s.session.idle_due(&s.config, 89999, false));
+        assert!(!s.session.idle_due(&s.config, 90000, true));
+        assert!(s.session.idle_due(&s.config, 90000, false));
+        s.session.size = None;
+        assert!(!s.session.due(&s.config));
+        s.session.slow = 3;
+        assert!(s.session.due(&s.config));
+        s.config.continuous = false;
+        assert!(!s.session.due(&s.config));
+        for id in 0..700 {
+            s.push(Row {
+                id,
+                ..Default::default()
+            })
+        }
+        assert_eq!(s.rows.len(), 500);
+        assert_eq!(s.rows[0].id, 200);
+    }
+    #[test]
+    fn approved_memory_survives_save_and_rotation() {
+        let mut s = State::default();
+        s.config.handover = true;
+        s.config.skills.push("keep names".into());
+        s.session.id = "demo".into();
+        for id in 0..4 {
+            s.push(Row {
+                id,
+                session: "demo".into(),
+                status: "inserted".into(),
+                text: "а".repeat(300),
+                edit: if id == 3 {
+                    "edit".into()
+                } else {
+                    String::new()
+                },
+                ..Default::default()
+            });
+        }
+        s.rotate("compact", true);
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("state");
+        save(&p, &s).unwrap();
+        let s: State = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+        assert_eq!(s.recent.len(), 2);
+        assert_eq!(s.recent[0], "edit");
+        assert_eq!(s.recent[1].chars().count(), 220);
+        assert_eq!(s.config.skills, ["keep names"]);
+        assert!(s.session.id.is_empty());
     }
     #[test]
     fn rotate_keeps_rules_without_text() {

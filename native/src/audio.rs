@@ -7,15 +7,49 @@ use std::{
         Arc, Mutex,
     },
 };
+// CPAL streams on macOS are !Send. Open and close on the same worker.
 pub struct Mic {
+    stop: std::sync::mpsc::Sender<()>,
+    worker: std::thread::JoinHandle<Result<Vec<u8>>>,
+    pub peak: Arc<AtomicU32>,
+}
+impl Mic {
+    pub fn start() -> Result<Self> {
+        let (stop, rx) = std::sync::mpsc::channel();
+        let (init, ready) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let capture = match Capture::start() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = init.send(Err(e.clone()));
+                    return Err(e);
+                }
+            };
+            init.send(Ok(capture.peak.clone()))
+                .map_err(|_| "Скасовано")?;
+            rx.recv_timeout(std::time::Duration::from_secs(305))
+                .map_err(|_| "Скасовано")?;
+            capture.finish()
+        });
+        let peak = ready
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .map_err(|_| "Мікрофон ще не готовий")??;
+        Ok(Self { worker, stop, peak })
+    }
+    pub fn finish(self) -> Result<Vec<u8>> {
+        let _ = self.stop.send(());
+        self.worker.join().map_err(|_| "Помилка аудіопотоку")?
+    }
+}
+struct Capture {
     stream: cpal::Stream,
     data: Arc<Mutex<Vec<f32>>>,
     rate: u32,
     pub peak: Arc<AtomicU32>,
     pub broken: Arc<AtomicBool>,
 }
-impl Mic {
-    pub fn start() -> Result<Self> {
+impl Capture {
+    fn start() -> Result<Self> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("Мікрофон недоступний")?;

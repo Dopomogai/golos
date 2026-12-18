@@ -1,7 +1,10 @@
 mod acp;
+mod app;
 mod audio;
+mod mac;
 mod provider;
 mod state;
+mod ui;
 use state::*;
 use std::path::PathBuf;
 fn find_bin(name: &str, key: &str) -> Option<PathBuf> {
@@ -45,7 +48,11 @@ fn sample(name: String) -> Result<()> {
     Ok(())
 }
 fn main() {
-    if let Some(name) = std::env::args().nth(1) {
+    if let Some(name) = std::env::args().nth(1).filter(|n| !n.starts_with("-psn")) {
+        if name == "--smoke" {
+            app::start(State::default(), true);
+            return;
+        }
         if name == "models" {
             println!("{:?}", provider::models().map(|m| m.len()));
             return;
@@ -54,5 +61,70 @@ fn main() {
             eprintln!("{e}");
             std::process::exit(1)
         }
+        return;
     }
+    if let Err(e) = launch() {
+        ui::launch_error(&e);
+        eprintln!("{e}");
+        std::process::exit(1)
+    }
+}
+fn launch() -> Result<()> {
+    private_dir(&root())?;
+    let path = PathBuf::from(std::env::var_os("HOME").ok_or("HOME")?).join(".golos");
+    if !path.exists() {
+        private_dir(&path)?
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path.join("dictate.lock"))
+        .map_err(|_| "Lock unavailable")?;
+    lock.try_lock()
+        .map_err(|_| "Golos уже працює. Завершіть іншу версію з меню.")?;
+    app::start(State::load()?, false);
+    Ok(())
+}
+
+#[test]
+#[ignore = "sends the repository sample to an authenticated Helium account"]
+fn live_thread() -> Result<()> {
+    let mut state = State::default();
+    state.config.turns = 2;
+    let mut link: Option<acp::Link> = None;
+    let mut id = String::new();
+    for turn in 0..4 {
+        if turn == 2 {
+            drop(link.take());
+        }
+        if turn == 3 {
+            assert!(!state.session.idle_due(&state.config, 89_999, false));
+            assert!(!state.session.idle_due(&state.config, 90_000, true));
+            assert!(state.session.idle_due(&state.config, 90_000, false));
+            state.rotate("compact", true);
+            drop(link.take());
+            assert_eq!(state.rows.last().unwrap().status, "compact");
+        }
+        let job = provider::Job {
+            config: state.config.clone(),
+            prior: state.session.clone(),
+            recent: state.recent.clone(),
+            ctx: serde_json::Value::Null,
+            image: None,
+            wav: include_bytes!("../../samples/quickfox.wav").to_vec(),
+        };
+        let text = job.perform(&mut link)?;
+        assert!(text.to_lowercase().contains("quick brown fox"), "{text}");
+        state.session = link.as_ref().unwrap().session.clone();
+        if turn == 0 {
+            id.clone_from(&state.session.id)
+        }
+        assert_eq!(id == state.session.id, turn < 3);
+        println!(
+            "turn {turn}, context turns {}, tokens {:?}",
+            state.session.turns, state.session.used
+        );
+    }
+    Ok(())
 }

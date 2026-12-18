@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
+block2 = "0.6"
 cpal = "0.16"
 hound = "3.5"
 libc = "0.2"

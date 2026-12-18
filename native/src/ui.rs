@@ -1,0 +1,392 @@
+//! AppKit owns the run loop. WebKit displays only our embedded, offline settings.
+use crate::{
+    app::{enqueue, Action},
+    state::now,
+};
+use objc2::{
+    class, msg_send,
+    rc::{Allocated, Retained},
+    runtime::{AnyClass, AnyObject, ClassBuilder, Sel},
+    sel,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use std::{cell::RefCell, ptr::null_mut};
+type Id = *mut AnyObject;
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {}
+#[link(name = "WebKit", kind = "framework")]
+extern "C" {}
+#[link(name = "AVFoundation", kind = "framework")]
+extern "C" {}
+const HTML: &str = include_str!("../ui/index.html");
+fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+fn string(s: &str) -> Retained<NSString> {
+    NSString::from_str(s)
+}
+unsafe fn new(cls: &AnyClass) -> Id {
+    let v: Retained<AnyObject> = msg_send![cls, new];
+    Retained::into_raw(v)
+}
+unsafe fn window(cls: &AnyClass, frame: NSRect, style: usize) -> Id {
+    let o: Allocated<AnyObject> = msg_send![cls, alloc];
+    let w: Retained<AnyObject> =
+        msg_send![o,initWithContentRect:frame, styleMask:style, backing:2usize, defer:false];
+    let w = Retained::into_raw(w);
+    let _: () = msg_send![w,setReleasedWhenClosed:false];
+    w
+}
+extern "C-unwind" fn tick(_: &AnyObject, _: Sel, _: Id) {
+    crate::app::tick()
+}
+extern "C-unwind" fn wake(_: &AnyObject, _: Sel, _: Id) {
+    enqueue(Action::Wake)
+}
+extern "C-unwind" fn menu(_: &AnyObject, _: Sel, item: Id) {
+    unsafe {
+        let tag: isize = msg_send![item, tag];
+        enqueue(Action::Menu(tag))
+    }
+}
+extern "C-unwind" fn message(_: &AnyObject, _: Sel, _: Id, msg: Id) {
+    unsafe {
+        let frame: Id = msg_send![msg, frameInfo];
+        let main: bool = msg_send![frame, isMainFrame];
+        if !main {
+            return;
+        }
+        let req: Id = msg_send![frame, request];
+        let url: Id = msg_send![req, URL];
+        if !url.is_null() {
+            let abs: *const NSString = msg_send![url, absoluteString];
+            if abs.as_ref().is_none_or(|s| s.to_string() != "about:blank") {
+                return;
+            }
+        }
+        let body: Id = msg_send![msg, body];
+        let is_str: bool = msg_send![body,isKindOfClass:class!(NSString)];
+        if is_str {
+            let raw = (&*(body as *const NSString)).to_string();
+            if raw.len() < 1024 * 1024 {
+                if let Ok(v) = serde_json::from_str(&raw) {
+                    enqueue(Action::Web(v))
+                }
+            }
+        }
+    }
+}
+#[derive(Default)]
+struct Wings {
+    phase: u8,
+    levels: [f64; 26],
+    age: f64,
+    gap: f64,
+}
+thread_local! {static VIS:RefCell<Wings>=RefCell::new(Wings::default());}
+fn bar(v: &Wings, i: usize) -> (f64, f64, f64, f64, f64) {
+    let t = i as f64 / 25.;
+    let fade = ((26 - i) as f64 / 7.).min(1.);
+    let a = v.age;
+    match v.phase {
+        1 | 2 => (
+            3. + (v.levels[i] * 29.).min(29.),
+            1.,
+            0.24 + t * 0.4,
+            0.17,
+            (1. - 0.63 * t) * fade,
+        ),
+        3 if a < 0.18 => (
+            (3. + (v.levels[i] * 29.).min(29.)) * (1. - (a / 0.18 + t - 1.).max(0.) * 4.).max(0.),
+            1.,
+            0.36,
+            0.17,
+            fade,
+        ),
+        3 => (
+            3. + 20. * (a * 5. - t * 4.).sin().powi(6) * (1. - t * 0.6),
+            0.12,
+            0.58 + 0.29 * t,
+            1.,
+            fade,
+        ),
+        4 => (
+            3. + 25. * (1. - t * t) * (1. - a).max(0.),
+            0.12,
+            0.84,
+            0.53,
+            fade * (1. - a).max(0.),
+        ),
+        _ => (
+            4. + 14. * (a * 4. + t * 4.).sin().abs(),
+            1.,
+            0.57,
+            0.08,
+            fade,
+        ),
+    }
+}
+unsafe fn fill(frame: NSRect, r: f64, g: f64, b: f64, a: f64) {
+    let c: Id = msg_send![class!(NSColor),colorWithSRGBRed:r, green:g, blue:b, alpha:a];
+    let _: () = msg_send![c, setFill];
+    let p: Id = msg_send![class!(NSBezierPath),bezierPathWithRoundedRect:frame, xRadius:2.0f64, yRadius:2.0f64];
+    let _: () = msg_send![p, fill];
+}
+extern "C-unwind" fn draw(_: &AnyObject, _: Sel, _: NSRect) {
+    VIS.with_borrow(|v| unsafe {
+        for i in 0..26 {
+            let (h, r, g, b, a) = bar(v, i);
+            if h < 0.5 {
+                continue;
+            }
+            for x in [178. - 7. * i as f64, 186. + v.gap + 7. * i as f64] {
+                fill(
+                    rect(x - 1., (32. - h) / 2. - 1., 6., h + 2.),
+                    0.,
+                    0.,
+                    0.,
+                    a * 0.35,
+                );
+                fill(rect(x, (32. - h) / 2., 4., h), r, g, b, a)
+            }
+        }
+    })
+}
+pub struct Ui {
+    app: Id,
+    win: Id,
+    web: Id,
+    panel: Id,
+    view: Id,
+    button: Id,
+    phase: u8,
+    start: u64,
+    gap: f64,
+    pub smoke: bool,
+}
+impl Ui {
+    pub unsafe fn init(smoke: bool) -> Self {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let _: bool = msg_send![app,setActivationPolicy:1isize];
+        let mut cl = ClassBuilder::new(c"GolosEvents", class!(NSObject)).unwrap();
+        cl.add_method(sel!(tick:), tick as extern "C-unwind" fn(_, _, _));
+        cl.add_method(sel!(menu:), menu as extern "C-unwind" fn(_, _, _));
+        cl.add_method(sel!(wake:), wake as extern "C-unwind" fn(_, _, _));
+        cl.add_method(
+            sel!(userContentController:didReceiveScriptMessage:),
+            message as extern "C-unwind" fn(_, _, _, _),
+        );
+        let delegate = new(cl.register());
+        let mut wing = ClassBuilder::new(c"GolosWings", class!(NSView)).unwrap();
+        wing.add_method(sel!(drawRect:), draw as extern "C-unwind" fn(_, _, _));
+        let view = new(wing.register());
+        let panel = window(class!(NSPanel), rect(0., 0., 552., 32.), 128);
+        let clear: Id = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![panel,setOpaque:false];
+        let _: () = msg_send![panel,setBackgroundColor:clear];
+        let _: () = msg_send![panel,setHasShadow:false];
+        let _: () = msg_send![panel,setHidesOnDeactivate:false];
+        let _: () = msg_send![panel,setIgnoresMouseEvents:true];
+        let _: () = msg_send![panel,setCollectionBehavior: (1usize|16|256)];
+        let _: () = msg_send![panel,setLevel:101isize];
+        let _: () = msg_send![panel,setContentView:view];
+        let frame = rect(0., 0., 960., 660.);
+        let win = window(class!(NSWindow), frame, 15);
+        let _: () = msg_send![win,setTitle:&*string("Golos")];
+        let _: () = msg_send![win, center];
+        let _: () = msg_send![win,setContentMinSize:NSSize::new(790.,550.)];
+        let cfg = new(class!(WKWebViewConfiguration));
+        let uc: Id = msg_send![cfg, userContentController];
+        let _: () = msg_send![uc,addScriptMessageHandler:delegate, name:&*string("golos")];
+        let web: Allocated<AnyObject> = msg_send![class!(WKWebView), alloc];
+        let web: Retained<AnyObject> = msg_send![web,initWithFrame:frame, configuration:cfg];
+        let web = Retained::into_raw(web);
+        let _: () = msg_send![win,setContentView:web];
+        let _: Id = msg_send![web,loadHTMLString:&*string(HTML), baseURL:null_mut::<AnyObject>()];
+        let menus = new(class!(NSMenu));
+        let edit = new(class!(NSMenu));
+        let _: Id = msg_send![menus,addItemWithTitle:&*string("Golos"),action:sel!(noop:),keyEquivalent:&*string("")];
+        let parent: Id = msg_send![menus,addItemWithTitle:&*string("Редагувати"),action:sel!(noop:),keyEquivalent:&*string("")];
+        let _: () = msg_send![parent,setSubmenu:edit];
+        for (title, selector, key) in [
+            ("Скасувати", sel!(undo:), "z"),
+            ("Вирізати", sel!(cut:), "x"),
+            ("Копіювати", sel!(copy:), "c"),
+            ("Вставити", sel!(paste:), "v"),
+            ("Виділити все", sel!(selectAll:), "a"),
+            ("Закрити", sel!(performClose:), "w"),
+        ] {
+            let _: Id = msg_send![edit,addItemWithTitle:&*string(title),action:selector,keyEquivalent:&*string(key)];
+        }
+        let _: () = msg_send![app,setMainMenu:menus];
+        let mut button = null_mut();
+        let mut item: Id = null_mut();
+        if !smoke {
+            let bar: Id = msg_send![class!(NSStatusBar), systemStatusBar];
+            item = msg_send![bar,statusItemWithLength:-1.0f64];
+            let _ = Retained::retain(item).map(Retained::into_raw);
+            button = msg_send![item, button];
+        }
+        let menu = new(class!(NSMenu));
+        for (i, title) in [
+            "Відкрити тред",
+            "Підключення",
+            "Словник",
+            "Навички",
+            "Налаштування",
+            "Як почати",
+            "Додати виділене слово",
+            "Перевірити оновлення",
+            "Зберегти діагностику",
+            "Завершити Golos",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let it: Id = msg_send![menu,addItemWithTitle:&*string(title), action:sel!(menu:), keyEquivalent:&*string(if i==9{"q"}else{""})];
+            let _: () = msg_send![it,setTag:i as isize];
+            let _: () = msg_send![it,setTarget:delegate];
+        }
+        if !smoke {
+            let _: () = msg_send![item,setMenu:menu];
+            let ws: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let nc: Id = msg_send![ws, notificationCenter];
+            for s in [
+                "NSWorkspaceDidWakeNotification",
+                "NSWorkspaceWillSleepNotification",
+                "NSWorkspaceScreensDidWakeNotification",
+            ] {
+                let _: () = msg_send![nc,addObserver:delegate, selector:sel!(wake:), name:&*string(s), object:null_mut::<AnyObject>()];
+            }
+        }
+        let _: Id = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.025f64, target:delegate, selector:sel!(tick:), userInfo:null_mut::<AnyObject>(), repeats:true];
+        let _: () = msg_send![app, finishLaunching];
+        let mut ui = Self {
+            app,
+            win,
+            web,
+            panel,
+            view,
+            button,
+            phase: 0,
+            start: 0,
+            gap: 0.,
+            smoke,
+        };
+        ui.label("◉", "Golos · утримуйте fn");
+        ui
+    }
+    pub fn label(&mut self, title: &str, tip: &str) {
+        if self.button.is_null() {
+            return;
+        }
+        unsafe {
+            let _: () = msg_send![self.button,setTitle:&*string(title)];
+            let _: () = msg_send![self.button,setToolTip:&*string(tip)];
+        }
+    }
+    pub fn open(&self, tab: &str) {
+        if !self.smoke {
+            unsafe {
+                let _: () = msg_send![self.app,activateIgnoringOtherApps:true];
+                let _: () = msg_send![self.win,makeKeyAndOrderFront:null_mut::<AnyObject>()];
+            }
+        }
+        self.js(&format!("go({})", serde_json::json!(tab)));
+    }
+    pub fn js(&self, script: &str) {
+        unsafe {
+            let _: () = msg_send![self.web,evaluateJavaScript:&*string(script), completionHandler:None::<&block2::Block<dyn Fn(Id,Id)>>];
+        }
+    }
+    pub fn animate(&mut self, phase: u8, level: f64, corner: bool) {
+        unsafe {
+            if phase != self.phase {
+                self.start = now();
+                if self.phase == 0 && phase != 0 {
+                    let screen: Id = msg_send![class!(NSScreen), mainScreen];
+                    if screen.is_null() {
+                        return;
+                    }
+                    let frame: NSRect = msg_send![screen, frame];
+                    let l: NSRect = msg_send![screen, auxiliaryTopLeftArea];
+                    let r: NSRect = msg_send![screen, auxiliaryTopRightArea];
+                    let has = l.size.width > 0. && r.size.width > 0. && !corner;
+                    self.gap = if has {
+                        r.origin.x - l.origin.x - l.size.width
+                    } else {
+                        16.
+                    };
+                    let x = if has {
+                        l.origin.x + l.size.width - 184.
+                    } else if corner {
+                        frame.origin.x + frame.size.width - 400.
+                    } else {
+                        frame.origin.x + (frame.size.width - 368. - self.gap) / 2.
+                    };
+                    let y = if corner {
+                        frame.origin.y + 65.
+                    } else {
+                        frame.origin.y + frame.size.height - 32.
+                    };
+                    let _: () =
+                        msg_send![self.panel,setFrame:rect(x,y,368.+self.gap,32.), display:true];
+                    if !self.smoke {
+                        let _: () = msg_send![self.panel, orderFrontRegardless];
+                    }
+                    VIS.with_borrow_mut(|v| v.levels.fill(0.));
+                }
+                self.phase = phase;
+                if phase == 0 {
+                    let _: () = msg_send![self.panel,orderOut:null_mut::<AnyObject>()];
+                }
+            }
+            if phase > 0 {
+                VIS.with_borrow_mut(|v| {
+                    v.phase = phase;
+                    v.age = now().saturating_sub(self.start) as f64 / 1000.;
+                    v.gap = self.gap;
+                    if phase <= 2 {
+                        v.levels.rotate_right(1);
+                        v.levels[0] = 0.35 * v.levels[1] + 0.65 * level.min(1.);
+                    }
+                });
+                let _: () = msg_send![self.view,setNeedsDisplay:true];
+            }
+        }
+    }
+}
+pub fn run() {
+    unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, run];
+    }
+}
+pub fn quit() {
+    unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app,terminate:null_mut::<AnyObject>()];
+    }
+}
+#[test]
+fn fades() {
+    let mut v = Wings {
+        phase: 1,
+        ..Default::default()
+    };
+    v.levels.fill(1.);
+    assert!(bar(&v, 0).4 > bar(&v, 25).4);
+    v.phase = 4;
+    v.age = 1.1;
+    assert_eq!(bar(&v, 0).4, 0.);
+}
+
+pub fn launch_error(error: &str) {
+    unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let alert = new(class!(NSAlert));
+        let _: () = msg_send![alert,setMessageText:&*string("Golos Rust")];
+        let _: () = msg_send![alert,setInformativeText:&*string(error)];
+        let _: isize = msg_send![alert, runModal];
+    }
+}

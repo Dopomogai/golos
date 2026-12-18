@@ -1,0 +1,866 @@
+use crate::{
+    acp::Link,
+    audio::Mic,
+    mac::{self, Paste, Target},
+    provider::{self, Job},
+    state::*,
+    ui::{self, Ui},
+};
+use serde_json::{json, Value};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    fs,
+    sync::{
+        atomic::Ordering,
+        mpsc::{channel, Receiver, Sender},
+    },
+    thread,
+    time::Instant,
+};
+pub enum Action {
+    Press,
+    Release,
+    Abort,
+    Toggle,
+    Wake,
+    Web(Value),
+    Menu(isize),
+}
+enum Work {
+    Warm(Session),
+    Reset,
+    Run(Box<Job>, Row),
+    Models,
+}
+enum Event {
+    Captured(Result<Vec<u8>>),
+    Done(Box<Row>, Session),
+    Models(Result<Vec<String>>),
+}
+thread_local! {
+ static ACTIONS:RefCell<VecDeque<Action>>=const{RefCell::new(VecDeque::new())};
+ static APP:RefCell<Option<App>>=const{RefCell::new(None)};
+}
+pub fn enqueue(a: Action) {
+    ACTIONS.with_borrow_mut(|q| q.push_back(a))
+}
+fn worker(work: Receiver<Work>, send: Sender<Event>) {
+    let mut link: Option<Link> = None;
+    while let Ok(op) = work.recv() {
+        match op {
+            Work::Warm(prior) => {
+                if link.is_none() {
+                    link = Link::open(prior).ok()
+                }
+            }
+            Work::Reset => link = None,
+            Work::Models => {
+                let _ = send.send(Event::Models(provider::models()));
+            }
+            Work::Run(job, mut row) => {
+                let test = row.status == "test";
+                let mut isolated = None;
+                let slot = if test { &mut isolated } else { &mut link };
+                let start = Instant::now();
+                let r = job.perform(slot);
+                row.ms = start.elapsed().as_millis() as u64;
+                let session = slot
+                    .as_ref()
+                    .map(|l| l.session.clone())
+                    .unwrap_or_else(|| job.prior.clone());
+                row.session = session.id.clone();
+                match r {
+                    Ok(text) => row.text = text,
+                    Err(e) => {
+                        row.error = e;
+                        *slot = None;
+                    }
+                }
+                if !job.config.continuous {
+                    *slot = None;
+                }
+                if send.send(Event::Done(Box::new(row), session)).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+struct Watch {
+    id: u64,
+    original: String,
+    before: String,
+    after: String,
+    previous: String,
+    until: u64,
+    anchored: bool,
+    target: Target,
+}
+struct App {
+    ui: Ui,
+    state: State,
+    work: Sender<Work>,
+    events: Receiver<Event>,
+    capture_tx: Sender<Event>,
+    tap: *mut std::ffi::c_void,
+    mic: Option<Mic>,
+    target: Option<Target>,
+    locked: bool,
+    busy: bool,
+    cancelled: bool,
+    phase: u8,
+    hide: u64,
+    last_check: u64,
+    last_active: u64,
+    started: u64,
+    watch: Option<Watch>,
+    pending: Option<(Paste, Row)>,
+    restore: Option<Paste>,
+    last_notice: String,
+    models: Vec<String>,
+    ready: bool,
+    practice: bool,
+}
+pub fn start(state: State, smoke: bool) {
+    let (tx, rx) = channel();
+    let (send, events) = channel();
+    let capture_tx = send.clone();
+    thread::spawn(move || worker(rx, send));
+    let ui = unsafe { Ui::init(smoke) };
+    mac::configure(&state.config.key);
+    let tap = if smoke {
+        std::ptr::null_mut()
+    } else {
+        mac::tap()
+    };
+    APP.with_borrow_mut(|v| {
+        *v = Some(App {
+            ui,
+            state,
+            work: tx,
+            events,
+            capture_tx,
+            tap,
+            mic: None,
+            target: None,
+            locked: false,
+            busy: false,
+            cancelled: false,
+            phase: 0,
+            hide: 0,
+            last_check: 0,
+            last_active: now(),
+            started: now(),
+            watch: None,
+            pending: None,
+            restore: None,
+            last_notice: String::new(),
+            models: vec![],
+            ready: false,
+            practice: false,
+        })
+    });
+    ui::run()
+}
+pub fn tick() {
+    APP.with(|v| {
+        if let Ok(mut v) = v.try_borrow_mut() {
+            if let Some(a) = v.as_mut() {
+                a.frame()
+            }
+        }
+    })
+}
+fn open(path: &str) {
+    let _ = std::process::Command::new("/usr/bin/open")
+        .arg(path)
+        .spawn();
+}
+impl App {
+    fn sync(&self) {
+        if !self.ready {
+            return;
+        }
+        let mut data = serde_json::to_value(&self.state).unwrap();
+        data["permissions"] = mac::permissions();
+        data["local"] = json!(provider::local_models());
+        data["models"] = json!(self.models);
+        data["agy"] = json!(crate::find_bin("agy", "GOLOS_AGY").is_some());
+        data["whisper"] = json!(crate::find_bin("whisper-cli", "GOLOS_WHISPER").is_some());
+        data["notice"] = json!(self.last_notice);
+        data["busy"] = json!(self.busy);
+        self.ui.js(&format!("receive({data})"))
+    }
+    fn persist(&mut self) {
+        if let Err(e) = self.state.persist() {
+            self.last_notice = e;
+            self.ui.label("!", "Помилка збереження");
+        }
+        self.sync()
+    }
+    fn show(&mut self, msg: &str, failed: bool) {
+        self.last_notice = msg.to_string();
+        if failed {
+            self.phase = 5;
+            self.hide = now() + 1800;
+            self.ui.label("!", msg)
+        }
+        self.sync()
+    }
+    fn finish(&mut self, mut row: Row, ok: bool) {
+        self.busy = false;
+        self.last_active = now();
+        if ok {
+            row.status = "inserted".into();
+            self.phase = 4;
+            self.hide = now() + 1100;
+            self.ui.label("✓", "Вставлено");
+            if !self.practice && self.state.config.learn != "off" && self.state.config.history {
+                if let Some(target) = self.target.take() {
+                    // Posted key and paste events arrive asynchronously in the target.
+                    // Only learn after we actually observe this insertion, never an unrelated field.
+                    self.watch = Some(Watch {
+                        id: row.id,
+                        original: row.text.clone(),
+                        before: String::new(),
+                        after: String::new(),
+                        previous: String::new(),
+                        until: now() + 180000,
+                        anchored: false,
+                        target,
+                    });
+                }
+            }
+        } else if self.cancelled {
+            row.status = "cancelled".into();
+            row.text.clear();
+            self.phase = 0;
+            self.ui.label("◉", "Скасовано");
+        } else if row.status == "retry" && row.error.is_empty() {
+            self.phase = 4;
+            self.hide = now() + 900;
+            self.ui.label("✓", "Відновлено в треді")
+        } else {
+            row.status = "error".into();
+            if row.error.is_empty() {
+                row.error = "Фокус змінився. Скопіюйте текст із треду.".into()
+            }
+            self.show(&row.error, true)
+        }
+        self.target = None;
+        self.state.push(row);
+        self.persist()
+    }
+    fn done(&mut self, row: Row, session: Session) {
+        if row.status == "test" {
+            self.busy = false;
+            self.phase = 0;
+            self.ui.label("◉", "Golos");
+            if row.error.is_empty() {
+                self.show(&format!("Тест · {} мс · {}", row.ms, row.text), false)
+            } else {
+                self.show(&row.error, true)
+            }
+            return;
+        }
+        if row.provider == "helium" && self.cancelled {
+            self.reset("reset", false);
+        } else if row.provider == "helium" && self.state.config.continuous {
+            self.state.session = session;
+            self.state.recent.clear();
+            self.state.last_turn = now()
+        }
+        if !row.error.is_empty() || self.cancelled || row.status == "retry" {
+            self.finish(row, false);
+            return;
+        }
+        if self.practice {
+            self.ui.js(&format!("practiceResult({})", json!(row.text)));
+            self.finish(row, true);
+            return;
+        }
+        if !self.target.as_ref().is_some_and(Target::matches) {
+            self.finish(row, false);
+            return;
+        }
+        if let Some(prev) = self.restore.take() {
+            prev.finish()
+        }
+        match mac::insert(&row.text, self.state.config.restore) {
+            Ok(None) => self.finish(row, true),
+            Ok(Some(p)) => self.pending = Some((p, row)),
+            Err(e) => {
+                let mut row = row;
+                row.error = e;
+                self.finish(row, false)
+            }
+        }
+    }
+    fn frame(&mut self) {
+        let t = now();
+        if self.ui.smoke && t.saturating_sub(self.started) > 12000 {
+            eprintln!("UI timeout");
+            std::process::exit(3)
+        }
+        while let Some(a) = ACTIONS.with_borrow_mut(|q| q.pop_front()) {
+            if let Err(e) = self.handle(a) {
+                self.show(&e, true)
+            }
+        }
+        while let Ok(ev) = self.events.try_recv() {
+            match ev {
+                Event::Captured(result) => self.captured(result),
+                Event::Done(r, s) => self.done(*r, s),
+                Event::Models(r) => match r {
+                    Ok(m) => {
+                        self.models = m;
+                        self.show("Каталог оновлено", false)
+                    }
+                    Err(e) => self.show(&e, true),
+                },
+            }
+        }
+        if self.pending.as_ref().is_some_and(|(p, _)| t >= p.at) {
+            let (mut paste, row) = self.pending.take().unwrap();
+            let ok = !self.cancelled
+                && self.target.as_ref().is_some_and(Target::matches)
+                && paste.paste();
+            if paste.restore {
+                paste.at = t + 1500;
+                self.restore = Some(paste)
+            }
+            self.finish(row, ok)
+        }
+        if self.restore.as_ref().is_some_and(|p| t >= p.at) {
+            self.restore.take().unwrap().finish()
+        }
+        if self.phase >= 4 && t >= self.hide {
+            self.phase = 0;
+            self.ui.label("◉", "Golos")
+        }
+        if self.mic.is_some() && t.saturating_sub(self.started) >= 300000 {
+            self.locked = false;
+            self.release()
+        }
+        let level = self.mic.as_ref().map_or(0., |m| {
+            f32::from_bits(m.peak.load(Ordering::Relaxed)) * 16. * self.state.config.sensitivity
+        });
+        self.ui
+            .animate(self.phase, level as f64, self.state.config.corner);
+        if !self.ui.smoke && t.saturating_sub(self.last_check) >= 1000 {
+            self.last_check = t;
+            if !mac::check(self.tap) && self.tap.is_null() {
+                self.tap = mac::tap()
+            }
+            if self.mic.is_none() && !self.busy && self.state.ready {
+                self.observe();
+                if self.state.session.idle_due(
+                    &self.state.config,
+                    t.saturating_sub(self.last_active),
+                    self.watch.as_ref().is_some_and(|w| !w.previous.is_empty()),
+                ) {
+                    self.reset("compact", true);
+                    self.persist();
+                    let _ = self.work.send(Work::Warm(Session::default()));
+                }
+            }
+        }
+    }
+    fn reset(&mut self, reason: &str, keep: bool) {
+        let _ = self.work.send(Work::Reset);
+        self.state.rotate(reason, keep)
+    }
+    fn observe(&mut self) {
+        let Some(mut w) = self.watch.take() else {
+            return;
+        };
+        if now() > w.until || !w.target.matches() {
+            return;
+        }
+        let text = w.target.value();
+        if !w.anchored {
+            if text.len() > 100000 || text.matches(&w.original).count() != 1 {
+                return;
+            }
+            if let Some((before, after)) = text.split_once(&w.original) {
+                w.before = before.into();
+                w.after = after.into();
+                w.anchored = true;
+                self.watch = Some(w);
+            }
+            return;
+        }
+        let Some(fragment) = text
+            .strip_prefix(&w.before)
+            .and_then(|v| v.strip_suffix(&w.after))
+        else {
+            return;
+        };
+        if fragment == w.original || fragment.is_empty() {
+            w.previous.clear();
+            self.watch = Some(w);
+            return;
+        }
+        if w.previous != fragment {
+            w.previous = fragment.into();
+            self.watch = Some(w);
+            return;
+        }
+        if let Some(pair) = correction(&w.original, fragment) {
+            if let Some(row) = self.state.rows.iter_mut().find(|r| r.id == w.id) {
+                row.edit = fragment.into();
+                let session = row.session.clone();
+                self.state.observe(w.id, &session, pair);
+                self.last_active = now();
+                self.ui.label("◉⁺", "Нова правка у словнику");
+                self.persist()
+            }
+        }
+    }
+    fn press(&mut self) -> Result<()> {
+        if self.locked {
+            self.locked = false;
+            self.release();
+            return Ok(());
+        }
+        if self.busy || self.mic.is_some() {
+            return Ok(());
+        }
+        self.watch = None;
+        self.last_active = now();
+        self.cancelled = false;
+        self.last_notice.clear();
+        let target = mac::Target::capture()?;
+        if !self.state.ready {
+            self.ui.open("providers");
+            return Err("Виберіть підключення і натисніть «Зберегти»".into());
+        }
+        let mic = Mic::start()?;
+        if self.state.config.provider == "helium" {
+            let _ = self.work.send(Work::Warm(self.state.session.clone()));
+        }
+        self.practice = target.pid == std::process::id() as i32;
+        if self.practice {
+            self.ui.open("setup");
+        }
+        self.started = now();
+        self.mic = Some(mic);
+        self.target = Some(target);
+        self.phase = 1;
+        self.ui.label("●", "Запис");
+        Ok(())
+    }
+    fn release(&mut self) {
+        if self.locked {
+            return;
+        }
+        let Some(mic) = self.mic.take() else { return };
+        self.phase = 3;
+        self.busy = true;
+        self.ui.label("•••", "Обробка");
+        let tx = self.capture_tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Event::Captured(mic.finish()));
+        });
+    }
+    fn captured(&mut self, result: Result<Vec<u8>>) {
+        if self.cancelled {
+            self.busy = false;
+            self.target = None;
+            self.phase = 0;
+            self.ui.label("◉", "Скасовано");
+            return;
+        }
+        let wav = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.busy = false;
+                self.target = None;
+                if e == "Коротке натискання" {
+                    self.phase = 0;
+                    self.ui.label("◉", "Golos")
+                } else {
+                    self.show(&e, true)
+                }
+                return;
+            }
+        };
+        let target = self.target.as_ref().unwrap();
+        let c = &self.state.config;
+        let mut row = Row {
+            id: now(),
+            app: target.name.clone(),
+            status: "voice".into(),
+            ..Default::default()
+        };
+        let mut ctx = Value::Null;
+        let mut image = None;
+        if !self.practice
+            && c.context
+            && !matches!(c.provider.as_str(), "local" | "deepgram")
+            && target.matches()
+        {
+            ctx = target.hints();
+            if c.screen && c.provider == "helium" && ctx["visible"].as_str() == Some("") {
+                image = target.image()
+            }
+        }
+        row.context = !ctx.is_null();
+        row.screen = image.is_some();
+        if c.retain && c.history {
+            row.audio = fs::write(audio_path(row.id), &wav).is_ok()
+        }
+        self.dispatch(row, wav, ctx, image)
+    }
+    fn dispatch(&mut self, mut row: Row, wav: Vec<u8>, ctx: Value, image: Option<String>) {
+        self.busy = true;
+        self.phase = 3;
+        self.cancelled = false;
+        self.ui.label("•••", "Обробка");
+        let test = row.status == "test";
+        let mut c = self.state.config.clone();
+        if test {
+            c.terms.clear();
+            c.pairs.clear();
+            c.skills.clear();
+            c.continuous = false;
+            c.context = false
+        }
+        row.provider = c.provider.clone();
+        row.mode = c.mode.clone();
+        let job = Job {
+            config: c,
+            prior: if test {
+                Session::default()
+            } else {
+                self.state.session.clone()
+            },
+            recent: if test {
+                vec![]
+            } else {
+                self.state.recent.clone()
+            },
+            ctx,
+            image,
+            wav,
+        };
+        if self.work.send(Work::Run(Box::new(job), row)).is_err() {
+            self.busy = false;
+            self.show("Перезапустіть Golos", true)
+        }
+        self.sync()
+    }
+    fn handle(&mut self, a: Action) -> Result<()> {
+        match a {
+            Action::Press => self.press()?,
+            Action::Release => self.release(),
+            Action::Toggle => {
+                if self.mic.is_some() {
+                    self.locked = true;
+                    self.phase = 2;
+                    self.ui.label("●  ⌁", "Вільні руки")
+                }
+            }
+            Action::Abort | Action::Wake => {
+                if matches!(a, Action::Wake) {
+                    mac::reset();
+                    self.watch = None
+                }
+                if self.busy {
+                    self.cancelled = true
+                }
+                if let Some(mic) = self.mic.take() {
+                    drop(mic);
+                    self.target = None;
+                    self.locked = false;
+                    self.phase = 0;
+                    self.ui.label("◉", "Скасовано")
+                }
+            }
+            Action::Menu(i) => match i {
+                0..=5 => {
+                    self.sync();
+                    self.ui.open(
+                        [
+                            "thread",
+                            "providers",
+                            "dictionary",
+                            "skills",
+                            "settings",
+                            "setup",
+                        ][i as usize],
+                    );
+                }
+                6 => {
+                    let t = Target::capture()?.selection();
+                    if self.state.config.terms.len() < 2000
+                        && !t.trim().is_empty()
+                        && t.len() <= 180
+                        && !self.state.config.terms.contains(&t)
+                    {
+                        self.state.config.terms.push(t);
+                        self.persist()
+                    }
+                }
+                7 => open("https://github.com/Dopomogai/golos/releases"),
+                8 => self.diagnostics()?,
+                9 => {
+                    if let Some(p) = self.restore.take() {
+                        p.finish()
+                    }
+                    if let Some((p, _)) = self.pending.take() {
+                        if p.restore {
+                            p.finish()
+                        }
+                    }
+                    let _ = self.work.send(Work::Reset);
+                    ui::quit()
+                }
+                _ => {}
+            },
+            Action::Web(v) => self.web(v)?,
+        }
+        Ok(())
+    }
+    fn diagnostics(&self) -> Result<()> {
+        let p = root().join("diagnostics.json");
+        let rows = self
+            .state
+            .rows
+            .iter()
+            .rev()
+            .take(40)
+            .map(|r| json!({"provider":r.provider,"ms":r.ms,"status":r.status,"audio":r.audio}))
+            .collect::<Vec<_>>();
+        save(
+            &p,
+            &json!({"version":env!("CARGO_PKG_VERSION"),"permissions":mac::permissions(),"turns":rows}),
+        )?;
+        open(p.to_str().unwrap());
+        Ok(())
+    }
+    fn web(&mut self, v: Value) -> Result<()> {
+        let action = v["action"].as_str().unwrap_or("");
+        let id = v["id"].as_u64().unwrap_or_default();
+        if action == "ready" {
+            self.ready = true;
+            if self.ui.smoke {
+                self.ui.animate(1, 0.7, false);
+                self.ui.animate(3, 0., false)
+            }
+            self.sync();
+            if !self.state.ready {
+                self.ui.open("setup")
+            }
+            return Ok(());
+        }
+        if self.ui.smoke {
+            if action == "rendered" {
+                println!("AppKit + WebKit ready");
+                std::process::exit(0)
+            }
+            return Ok(());
+        }
+        if action == "rendered" {
+            return Ok(());
+        }
+        if self.busy || self.mic.is_some() {
+            return Err("Дочекайтеся завершення диктування".into());
+        }
+        self.last_notice.clear();
+        match action {
+            "save" => {
+                let config: Config = serde_json::from_value(v["config"].clone())
+                    .map_err(|_| "Некоректні налаштування")?;
+                config.validate()?;
+                if self.state.config != config {
+                    self.watch = None;
+                    let old = &self.state.config;
+                    if old.provider != config.provider
+                        || old.continuous != config.continuous
+                        || old.context != config.context
+                        || old.screen != config.screen
+                        || old.history != config.history
+                        || old.handover != config.handover
+                        || old.mode != config.mode
+                        || old.pairs != config.pairs
+                        || old.terms != config.terms
+                        || old.skills != config.skills
+                    {
+                        self.reset("reset", false);
+                    }
+                    mac::configure(&config.key);
+                    self.state.config = config;
+                }
+                self.state.ready = true;
+                self.last_notice = "Збережено".into();
+            }
+            "models" => {
+                let _ = self.work.send(Work::Models);
+                self.last_notice = "Оновлюю каталог…".into()
+            }
+            "credential" => {
+                let provider = v["provider"].as_str().unwrap_or("");
+                let key = v["key"].as_str().ok_or("Порожній ключ")?;
+                provider::key_change(provider, key.trim())?;
+                self.last_notice = "Keychain оновлено".into();
+            }
+            "test" => self.dispatch(
+                Row {
+                    id: now(),
+                    status: "test".into(),
+                    ..Default::default()
+                },
+                include_bytes!("../../samples/quickfox.wav").to_vec(),
+                Value::Null,
+                None,
+            ),
+            "copy" | "retry" | "audio" | "fix" => {
+                let r = self
+                    .state
+                    .rows
+                    .iter_mut()
+                    .find(|r| r.id == id)
+                    .ok_or("Репліку не знайдено")?;
+                if action == "copy" {
+                    if !mac::copy(if r.edit.is_empty() { &r.text } else { &r.edit }) {
+                        return Err("Не вдалося скопіювати".into());
+                    }
+                    self.last_notice = "Скопійовано".into()
+                } else if action == "fix" {
+                    let s = v["text"]
+                        .as_str()
+                        .filter(|s| s.len() <= 100000 && !s.is_empty())
+                        .ok_or("Порожня правка")?;
+                    r.edit = s.into();
+                    let pair = correction(&r.text, s);
+                    let sid = r.session.clone();
+                    if let Some(p) = pair {
+                        self.state.observe(id, &sid, p)
+                    }
+                } else {
+                    let path = audio_path(id);
+                    if !r.audio || !path.is_file() || path.is_symlink() {
+                        return Err("Запис відсутній".into());
+                    }
+                    if action == "audio" {
+                        open(path.to_str().unwrap())
+                    } else {
+                        if r.provider != self.state.config.provider {
+                            return Err("Поверніть початковий сервіс для повтору".into());
+                        }
+                        let row = Row {
+                            id: now(),
+                            status: "retry".into(),
+                            app: r.app.clone(),
+                            audio: false,
+                            ..Default::default()
+                        };
+                        self.dispatch(
+                            row,
+                            fs::read(path).map_err(|_| "Запис недоступний")?,
+                            Value::Null,
+                            None,
+                        )
+                    }
+                }
+            }
+            "reset" => self.reset("reset", false),
+            "compact" => self.reset("compact", true),
+            "refresh" => {}
+            "permission" => {
+                if mac::request(v["kind"].as_str().unwrap_or("")) {
+                    return Ok(());
+                }
+                let section = match v["kind"].as_str() {
+                    Some("ax") => "Accessibility",
+                    Some("mic") => "Microphone",
+                    Some("screen") => "ScreenCapture",
+                    _ => "ListenEvent",
+                };
+                open(&format!(
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_{section}"
+                ));
+            }
+            "docs" => open("https://antigravity.google/docs/getting-started/"),
+            "whisper" => open("https://github.com/ggml-org/whisper.cpp"),
+            "folder" => {
+                let p = root().join("Models");
+                private_dir(&p)?;
+                open(p.to_str().unwrap())
+            }
+            "diagnostics" => self.diagnostics()?,
+            "import" => {
+                let legacy =
+                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".golos");
+                let read = |n: &str| fs::read_to_string(legacy.join(n)).unwrap_or_default();
+                let terms = read("dictionary.txt")
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.starts_with('#'))
+                    .take(1000)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>();
+                let pairs = read("corrections.tsv")
+                    .lines()
+                    .filter(|s| !s.starts_with('#'))
+                    .filter_map(|s| s.split_once('\t'))
+                    .take(500)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|(a, b)| [a.to_owned(), b.to_owned()])
+                    .collect::<Vec<_>>();
+                self.ui
+                    .js(&format!("legacy({},{})", json!(terms), json!(pairs)));
+                return Ok(());
+            }
+            "approve" | "dismiss" | "undo" => {
+                let s = self
+                    .state
+                    .suggestions
+                    .get_mut(id as usize)
+                    .ok_or("Правку не знайдено")?;
+                if action == "approve" {
+                    if !self.state.config.pairs.contains(&s.pair) {
+                        if self.state.config.pairs.len() >= 2000 {
+                            return Err("Словник заповнений".into());
+                        }
+                        self.state.config.pairs.push(s.pair.clone())
+                    }
+                    s.applied = true
+                } else {
+                    if s.applied {
+                        self.state.config.pairs.retain(|p| *p != s.pair)
+                    }
+                    s.applied = false;
+                    s.dismissed = true
+                }
+                self.reset("reset", false);
+            }
+            "clear" => {
+                self.watch = None;
+                self.reset("reset", false);
+                for r in &self.state.rows {
+                    if r.audio {
+                        let p = audio_path(r.id);
+                        if !p.is_symlink() {
+                            let _ = fs::remove_file(p);
+                        }
+                    }
+                }
+                self.state.rows.clear();
+                self.state.suggestions.clear();
+            }
+            _ => return Err("Дія недоступна".into()),
+        }
+        self.persist();
+        Ok(())
+    }
+}
+use std::path::PathBuf;
+
+#[cfg(test)]
+pub fn take_test_event() -> Option<Action> {
+    ACTIONS.with_borrow_mut(|q| q.pop_front())
+}

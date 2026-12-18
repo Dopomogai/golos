@@ -313,6 +313,7 @@ name = "golos"
 version = "0.4.0-alpha.1"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "cpal",
  "hound",
  "libc",
