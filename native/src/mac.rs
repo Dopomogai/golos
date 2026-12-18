@@ -158,6 +158,14 @@ pub struct Target {
     pub title: String,
 }
 impl Target {
+    pub fn fixture() -> Self {
+        Self {
+            pid: std::process::id() as i32,
+            name: "Fixture".into(),
+            field: None,
+            title: String::new(),
+        }
+    }
     pub fn capture() -> Result<Self> {
         let (pid, name) = current();
         if !trusted() || pid == 0 {
@@ -464,7 +472,7 @@ pub fn check(t: Ptr) -> bool {
         CGEventTapIsEnabled(t)
     }
 }
-unsafe fn post(key: u16, flags: u64, utf: &[u16]) -> bool {
+unsafe fn emit(key: u16, flags: u64, utf: &[u16], mut send: impl FnMut(Ptr, bool)) -> bool {
     for down in [true, false] {
         let e = CF(CGEventCreateKeyboardEvent(null_mut(), key, down));
         if e.0.is_null() {
@@ -474,23 +482,27 @@ unsafe fn post(key: u16, flags: u64, utf: &[u16]) -> bool {
         if !utf.is_empty() {
             CGEventKeyboardSetUnicodeString(e.0, utf.len(), utf.as_ptr())
         }
-        CGEventPost(0, e.0)
+        send(e.0, down);
     }
     true
+}
+unsafe fn post(key: u16, flags: u64, utf: &[u16]) -> bool {
+    emit(key, flags, utf, |e, _| CGEventPost(0, e))
 }
 unsafe fn board() -> Id {
     msg_send![class!(NSPasteboard), generalPasteboard]
 }
 pub fn copy(text: &str) -> bool {
-    unsafe {
-        let pb = board();
-        let _: isize = msg_send![pb, clearContents];
-        let t = NSString::from_str("public.utf8-plain-text");
-        let s = NSString::from_str(text);
-        msg_send![pb,setString:&*s, forType:&*t]
-    }
+    unsafe { copy_to(board(), text) }
+}
+unsafe fn copy_to(pb: Id, text: &str) -> bool {
+    let _: isize = msg_send![pb, clearContents];
+    let t = NSString::from_str("public.utf8-plain-text");
+    let s = NSString::from_str(text);
+    msg_send![pb,setString:&*s, forType:&*t]
 }
 pub struct Paste {
+    pb: objc2::rc::Retained<AnyObject>,
     items: objc2::rc::Retained<AnyObject>,
     count: isize,
     pub at: u64,
@@ -499,7 +511,7 @@ pub struct Paste {
 impl Paste {
     pub fn finish(self) {
         unsafe {
-            let pb = board();
+            let pb = &*self.pb;
             let count: isize = msg_send![pb, changeCount];
             if count != self.count {
                 return;
@@ -510,7 +522,7 @@ impl Paste {
     }
     pub fn paste(&self) -> bool {
         unsafe {
-            let pb = board();
+            let pb = &*self.pb;
             let n: isize = msg_send![pb, changeCount];
             n == self.count && post(9, 1 << 20, &[])
         }
@@ -522,66 +534,72 @@ pub fn insert(text: &str, restore: bool) -> Result<Option<Paste>> {
             return Err("Потрібен дозвіл Доступність".into());
         }
         if !text.contains('\n') && text.encode_utf16().count() <= 160 {
-            let mut chunk = Vec::new();
-            for ch in text.chars() {
-                if chunk.len() + ch.len_utf16() > 18 {
-                    if !post(0, 0, &chunk) {
-                        return Err("Не вдалося вставити".into());
-                    }
-                    chunk.clear()
-                }
-                chunk.extend_from_slice(ch.encode_utf16(&mut [0u16; 2]));
-            }
-            if post(0, 0, &chunk) {
+            if type_chunks(text, |utf| post(0, 0, utf)) {
                 return Ok(None);
             }
             return Err("Не вдалося вставити".into());
         }
-        use objc2::rc::Retained;
-        let pb = board();
-        let items: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
-        let before: isize = msg_send![pb, changeCount];
-        if restore {
-            let orig: Id = msg_send![pb, pasteboardItems];
-            if !orig.is_null() {
-                let n: usize = msg_send![orig, count];
-                let mut total = 0;
-                for i in 0..n {
-                    let item: Id = msg_send![orig,objectAtIndex:i];
-                    let types: Id = msg_send![item, types];
-                    let k: usize = msg_send![types, count];
-                    let dup: Retained<AnyObject> = msg_send![class!(NSPasteboardItem), new];
-                    for j in 0..k {
-                        let typ: Id = msg_send![types,objectAtIndex:j];
-                        let data: Id = msg_send![item,dataForType:typ];
-                        if data.is_null() {
-                            return Err("Буфер обміну недоступний".into());
-                        }
-                        let len: usize = msg_send![data, length];
-                        total += len;
-                        if total > 24 * 1024 * 1024 {
-                            return Err("Буфер завеликий для відновлення".into());
-                        }
-                        let ok: bool = msg_send![&*dup,setData:data, forType:typ];
-                        if !ok {
-                            return Err("Не вдалося зберегти буфер".into());
-                        }
+        prepare_paste(board(), text, restore)
+    }
+}
+fn type_chunks(text: &str, mut send: impl FnMut(&[u16]) -> bool) -> bool {
+    let mut chunk = Vec::new();
+    for ch in text.chars() {
+        if chunk.len() + ch.len_utf16() > 18 {
+            if !send(&chunk) {
+                return false;
+            }
+            chunk.clear()
+        }
+        chunk.extend_from_slice(ch.encode_utf16(&mut [0u16; 2]));
+    }
+    send(&chunk)
+}
+unsafe fn prepare_paste(pb: Id, text: &str, restore: bool) -> Result<Option<Paste>> {
+    use objc2::rc::Retained;
+    let items: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
+    let before: isize = msg_send![pb, changeCount];
+    if restore {
+        let orig: Id = msg_send![pb, pasteboardItems];
+        if !orig.is_null() {
+            let n: usize = msg_send![orig, count];
+            let mut total = 0;
+            for i in 0..n {
+                let item: Id = msg_send![orig,objectAtIndex:i];
+                let types: Id = msg_send![item, types];
+                let k: usize = msg_send![types, count];
+                let dup: Retained<AnyObject> = msg_send![class!(NSPasteboardItem), new];
+                for j in 0..k {
+                    let typ: Id = msg_send![types,objectAtIndex:j];
+                    let data: Id = msg_send![item,dataForType:typ];
+                    if data.is_null() {
+                        return Err("Буфер обміну недоступний".into());
                     }
-                    let _: () = msg_send![&*items,addObject:&*dup];
+                    let len: usize = msg_send![data, length];
+                    total += len;
+                    if total > 24 * 1024 * 1024 {
+                        return Err("Буфер завеликий для відновлення".into());
+                    }
+                    let ok: bool = msg_send![&*dup,setData:data, forType:typ];
+                    if !ok {
+                        return Err("Не вдалося зберегти буфер".into());
+                    }
                 }
+                let _: () = msg_send![&*items,addObject:&*dup];
             }
         }
-        let n: isize = msg_send![pb, changeCount];
-        if n != before || !copy(text) {
-            return Err("Буфер змінено".into());
-        }
-        Ok(Some(Paste {
-            items,
-            count: msg_send![pb, changeCount],
-            at: crate::state::now() + 65,
-            restore,
-        }))
     }
+    let n: isize = msg_send![pb, changeCount];
+    if n != before || !copy_to(pb, text) {
+        return Err("Буфер змінено".into());
+    }
+    Ok(Some(Paste {
+        pb: Retained::retain(pb).unwrap(),
+        items,
+        count: msg_send![pb, changeCount],
+        at: crate::state::now() + 65,
+        restore,
+    }))
 }
 
 #[test]
@@ -612,5 +630,59 @@ fn hotkey_dispatch_without_global_events() {
         assert!(matches!(take_test_event(), Some(Action::Press)));
         key(code, if mask == 0 { 11 } else { 12 }, 0);
         assert!(matches!(take_test_event(), Some(Action::Release)));
+    }
+}
+
+/// Feed only this process's callback. No tap installation and no CGEventPost.
+pub fn fixture_fn(down: bool) {
+    unsafe {
+        let e = CF(CGEventCreateKeyboardEvent(null_mut(), 63, down));
+        assert!(!e.0.is_null());
+        CGEventSetFlags(e.0, if down { 1 << 23 } else { 0 });
+        keyboard(null_mut(), 12, e.0, null_mut());
+    }
+}
+
+/// Verify actual Quartz Unicode event payloads and an isolated, uniquely named
+/// pasteboard. Does not post events, read the general pasteboard or need AX.
+pub fn check_insertion() {
+    unsafe {
+        extern "C" {
+            fn CGEventKeyboardGetUnicodeString(
+                event: Ptr,
+                len: usize,
+                count: *mut usize,
+                buf: *mut u16,
+            );
+        }
+        let src = "Київ · Golos для 🎙️ Mac, тримай fn";
+        let mut out = String::new();
+        assert!(type_chunks(src, |u| emit(0, 0, u, |e, down| {
+            if down {
+                let mut buffer = [0u16; 32];
+                let mut n = 0;
+                CGEventKeyboardGetUnicodeString(e, buffer.len(), &mut n, buffer.as_mut_ptr());
+                out.push_str(&String::from_utf16(&buffer[..n]).unwrap());
+            }
+        })));
+        assert_eq!(out, src);
+        let pb: Id = msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
+        let read = || {
+            let v: *const NSString =
+                msg_send![pb,stringForType:&*NSString::from_str("public.utf8-plain-text")];
+            v.as_ref().unwrap().to_string()
+        };
+        assert!(copy_to(pb, "original"));
+        for changed in [false, true] {
+            let p = prepare_paste(pb, "привіт\nGolos", true).unwrap().unwrap();
+            assert_eq!(read(), "привіт\nGolos");
+            if changed {
+                assert!(copy_to(pb, "new"))
+            }
+            p.finish();
+            assert_eq!(read(), if changed { "new" } else { "original" });
+        }
+        let _: () = msg_send![pb, releaseGlobally];
+        println!("Quartz Unicode + private pasteboard restore and interference checks passed");
     }
 }

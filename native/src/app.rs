@@ -29,6 +29,7 @@ pub enum Action {
 }
 enum Work {
     Warm(Session),
+    Adopt(Box<Link>),
     Reset,
     Run(Box<Job>, Row),
     Models,
@@ -55,8 +56,16 @@ fn worker(work: Receiver<Work>, send: Sender<Event>) {
                 }
             }
             Work::Reset => link = None,
+            Work::Adopt(next) => {
+                if let Some(old) = link.replace(*next) {
+                    thread::spawn(move || drop(old));
+                }
+            }
             Work::Models => {
-                let _ = send.send(Event::Models(provider::models()));
+                let reply = send.clone();
+                thread::spawn(move || {
+                    let _ = reply.send(Event::Models(provider::models()));
+                });
             }
             Work::Run(job, mut row) => {
                 let test = row.status == "test";
@@ -87,6 +96,9 @@ fn worker(work: Receiver<Work>, send: Sender<Event>) {
         }
     }
 }
+#[path = "probe.rs"]
+mod probe;
+use probe::Probe;
 struct Watch {
     id: u64,
     original: String,
@@ -121,6 +133,9 @@ struct App {
     models: Vec<String>,
     ready: bool,
     practice: bool,
+    rotation: Option<Receiver<Result<Link>>>,
+    retry_after: u64,
+    probe: Option<Probe>,
 }
 pub fn start(state: State, smoke: bool) {
     let (tx, rx) = channel();
@@ -128,6 +143,7 @@ pub fn start(state: State, smoke: bool) {
     let capture_tx = send.clone();
     thread::spawn(move || worker(rx, send));
     let ui = unsafe { Ui::init(smoke) };
+    let probe = (smoke && state.ready).then(Probe::default);
     mac::configure(&state.config.key);
     let tap = if smoke {
         std::ptr::null_mut()
@@ -159,6 +175,9 @@ pub fn start(state: State, smoke: bool) {
             models: vec![],
             ready: false,
             practice: false,
+            rotation: None,
+            retry_after: 0,
+            probe,
         })
     });
     ui::run()
@@ -193,6 +212,10 @@ impl App {
         self.ui.js(&format!("receive({data})"))
     }
     fn persist(&mut self) {
+        if self.ui.smoke {
+            self.sync();
+            return;
+        }
         if let Err(e) = self.state.persist() {
             self.last_notice = e;
             self.ui.label("!", "Помилка збереження");
@@ -301,7 +324,9 @@ impl App {
     }
     fn frame(&mut self) {
         let t = now();
-        if self.ui.smoke && t.saturating_sub(self.started) > 12000 {
+        if self.ui.smoke
+            && t.saturating_sub(self.started) > if self.probe.is_some() { 90_000 } else { 12_000 }
+        {
             eprintln!("UI timeout");
             std::process::exit(3)
         }
@@ -350,9 +375,12 @@ impl App {
         });
         self.ui
             .animate(self.phase, level as f64, self.state.config.corner);
-        if !self.ui.smoke && t.saturating_sub(self.last_check) >= 1000 {
+        if let Some(probe) = self.probe.as_mut() {
+            probe.step(t, self.mic.is_some(), &self.state, self.rotation.is_some());
+        }
+        if (!self.ui.smoke || self.probe.is_some()) && t.saturating_sub(self.last_check) >= 1000 {
             self.last_check = t;
-            if !mac::check(self.tap) && self.tap.is_null() {
+            if !self.ui.smoke && !mac::check(self.tap) && self.tap.is_null() {
                 self.tap = mac::tap()
             }
             if self.mic.is_none() && !self.busy && self.state.ready {
@@ -362,14 +390,51 @@ impl App {
                     t.saturating_sub(self.last_active),
                     self.watch.as_ref().is_some_and(|w| !w.previous.is_empty()),
                 ) {
-                    self.reset("compact", true);
-                    self.persist();
-                    let _ = self.work.send(Work::Warm(Session::default()));
+                    self.rotate_idle(t);
                 }
             }
         }
     }
+    // Prepare a second, empty session off the dictation queue. The first one
+    // remains usable until a second idle check accepts this exact candidate.
+    fn rotate_idle(&mut self, t: u64) {
+        if t < self.retry_after {
+            return;
+        }
+        let Some(rx) = &self.rotation else {
+            let (tx, rx) = channel();
+            self.rotation = Some(rx);
+            thread::spawn(move || {
+                let _ = tx.send(Link::open(Session::default()));
+            });
+            return;
+        };
+        let result = rx.try_recv();
+        if matches!(result, Err(std::sync::mpsc::TryRecvError::Empty)) {
+            return;
+        }
+        self.rotation = None;
+        if let Ok(Ok(link)) = result {
+            if self.work.send(Work::Adopt(Box::new(link))).is_ok() {
+                self.state.rotate("compact", true);
+                self.persist();
+                return;
+            }
+        }
+        self.retry_after = t + 60_000;
+        self.show(
+            "Не вдалося підготувати нову сесію. Попередня залишається активною.",
+            false,
+        );
+    }
+    fn invalidate_candidate(&mut self) {
+        if let Some(rx) = self.rotation.take() {
+            thread::spawn(move || drop(rx));
+        }
+    }
     fn reset(&mut self, reason: &str, keep: bool) {
+        self.invalidate_candidate();
+        self.retry_after = 0;
         let _ = self.work.send(Work::Reset);
         self.state.rotate(reason, keep)
     }
@@ -433,12 +498,21 @@ impl App {
         self.last_active = now();
         self.cancelled = false;
         self.last_notice.clear();
-        let target = mac::Target::capture()?;
+        self.invalidate_candidate();
+        let target = if self.probe.is_some() {
+            Target::fixture()
+        } else {
+            mac::Target::capture()?
+        };
         if !self.state.ready {
             self.ui.open("providers");
             return Err("Виберіть підключення і натисніть «Зберегти»".into());
         }
-        let mic = Mic::start()?;
+        let mic = if self.probe.is_some() {
+            Mic::fixture()
+        } else {
+            Mic::start()?
+        };
         if self.state.config.provider == "helium" {
             let _ = self.work.send(Work::Warm(self.state.session.clone()));
         }
@@ -566,6 +640,7 @@ impl App {
             }
             Action::Abort | Action::Wake => {
                 if matches!(a, Action::Wake) {
+                    self.invalidate_candidate();
                     mac::reset();
                     self.watch = None
                 }
@@ -660,12 +735,23 @@ impl App {
         if action == "ready" {
             self.ready = true;
             if self.ui.smoke {
+                mac::check_insertion();
                 self.ui.animate(1, 0.7, false);
+                self.ui.render_probe();
                 self.ui.animate(3, 0., false)
             }
             self.sync();
-            if !self.state.ready {
+            if !self.state.ready || self.probe.is_some() {
                 self.ui.open("setup")
+            }
+            return Ok(());
+        }
+        if let Some(probe) = self.probe.as_mut() {
+            if action == "rendered" && !self.busy && self.mic.is_none() {
+                self.ui
+                    .js("send('probe',{value:document.getElementById('practice')?.value||''})");
+            } else if action == "probe" {
+                probe.observe(&self.state, v["value"].as_str().unwrap_or(""));
             }
             return Ok(());
         }
@@ -700,6 +786,7 @@ impl App {
             return Err("Дочекайтеся завершення диктування".into());
         }
         self.last_notice.clear();
+        self.invalidate_candidate();
         match action {
             "save" => {
                 let config: Config = serde_json::from_value(v["config"].clone())
@@ -885,4 +972,94 @@ use std::path::PathBuf;
 #[cfg(test)]
 pub fn take_test_event() -> Option<Action> {
     ACTIONS.with_borrow_mut(|q| q.pop_front())
+}
+
+#[test]
+#[ignore = "sends synthetic Ukrainian speech through the real ACP worker"]
+fn live_idle_memory() {
+    use std::{process::Command, time::Duration};
+    let temp = tempfile::tempdir().unwrap();
+    let wav = |phrase: &str| {
+        let aiff = temp.path().join("sample.aiff");
+        let path = temp.path().join("sample.wav");
+        assert!(Command::new("/usr/bin/say")
+            .args(["-v", "Lesya", "-o"])
+            .arg(&aiff)
+            .arg(phrase)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("/usr/bin/afconvert")
+            .args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"])
+            .arg(aiff)
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        fs::read(path).unwrap()
+    };
+    let name = wav("Що там із Тауер сіт?");
+    let common = wav("Мені подобається цей голос.");
+    let mut s = State::default();
+    s.config.turns = 2;
+    s.config.idle = 5;
+    let (tx, rx) = channel();
+    let (send, events) = channel();
+    let worker = thread::spawn(move || worker(rx, send));
+    let dictate = |state: &mut State, sample: &[u8]| {
+        let job = Job {
+            config: state.config.clone(),
+            ctx: Value::Null,
+            image: None,
+            wav: sample.into(),
+            prior: state.session.clone(),
+            recent: state.recent.clone(),
+        };
+        tx.send(Work::Run(
+            Box::new(job),
+            Row {
+                provider: "helium".into(),
+                status: "voice".into(),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        let Event::Done(row, session) = events.recv_timeout(Duration::from_secs(85)).unwrap()
+        else {
+            panic!("expected transcription")
+        };
+        assert!(row.error.is_empty(), "{}", row.error);
+        println!("{} ms · {:?} tokens · {}", row.ms, session.used, row.text);
+        state.session = session;
+        let text = row.text.clone();
+        state.push(*row);
+        text
+    };
+    dictate(&mut s, &name);
+    let first = s.session.id.clone();
+    dictate(&mut s, &common);
+    assert_eq!(first, s.session.id);
+    s.config
+        .pairs
+        .push(["Тауер сіт".into(), "Tower seat".into()]);
+    let end = Instant::now();
+    while !s
+        .session
+        .idle_due(&s.config, end.elapsed().as_millis() as u64, false)
+    {
+        assert!(end.elapsed() < Duration::from_secs(7));
+        thread::sleep(Duration::from_millis(100));
+    }
+    println!("idle {} ms", end.elapsed().as_millis());
+    tx.send(Work::Reset).unwrap();
+    s.rotate("compact", true);
+    tx.send(Work::Warm(Session::default())).unwrap();
+    thread::sleep(Duration::from_millis(1200));
+    let corrected = dictate(&mut s, &name);
+    assert_ne!(s.session.id, first);
+    let neutral = dictate(&mut s, &common);
+    drop(tx);
+    worker.join().unwrap();
+    assert!(corrected.contains("Tower seat"));
+    assert!(neutral.contains("цей голос"));
 }

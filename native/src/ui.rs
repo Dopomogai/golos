@@ -304,6 +304,38 @@ impl Ui {
             let _: () = msg_send![self.web,evaluateJavaScript:&*string(script), completionHandler:None::<&block2::Block<dyn Fn(Id,Id)>>];
         }
     }
+    /// Exercise the native AppKit drawing path without displaying any panel.
+    pub fn render_probe(&mut self) {
+        assert!(self.smoke);
+        unsafe {
+            for i in 0..26 {
+                self.animate(1, ((i as f64) * 0.69).sin().abs() * 1.7, false)
+            }
+            let frame = rect(0., 0., 368. + self.gap, 32.);
+            let alloc: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+            let image: Retained<AnyObject> = msg_send![alloc,initWithSize:frame.size];
+            let _: () = msg_send![&*image, lockFocus];
+            draw(&*self.view, sel!(drawRect:), frame);
+            let _: () = msg_send![&*image, unlockFocus];
+            let data: Id = msg_send![&*image, TIFFRepresentation];
+            let len: usize = msg_send![data, length];
+            assert!(len > 1024);
+            println!("AppKit rendered {} pt camera gap, {} bytes", self.gap, len);
+            if let Some(path) = std::env::var_os("GOLOS_WING_PROBE") {
+                let rep: Id = msg_send![class!(NSBitmapImageRep),imageRepWithData:data];
+                let dict: Id = msg_send![class!(NSDictionary), dictionary];
+                let png: Id = msg_send![rep,representationUsingType:4usize,properties:dict];
+                let bytes: *const std::ffi::c_void = msg_send![png, bytes];
+                let n: usize = msg_send![png, length];
+                assert!(n > 100 && !bytes.is_null());
+                use std::io::Write;
+                std::fs::File::create_new(path)
+                    .unwrap()
+                    .write_all(std::slice::from_raw_parts(bytes.cast::<u8>(), n))
+                    .unwrap();
+            }
+        }
+    }
     pub fn animate(&mut self, phase: u8, level: f64, corner: bool) {
         unsafe {
             if phase != self.phase {

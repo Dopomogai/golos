@@ -49,8 +49,21 @@ fn sample(name: String) -> Result<()> {
 }
 fn main() {
     if let Some(name) = std::env::args().nth(1).filter(|n| !n.starts_with("-psn")) {
-        if name == "--smoke-local" {
-            let mut s = State::default();
+        if name == "--exercise-helium" {
+            let mut s = State {
+                ready: true,
+                ..Default::default()
+            };
+            s.config.turns = 2;
+            s.config.idle = 5;
+            app::start(s, true);
+            return;
+        }
+        if name == "--smoke-local" || name == "--exercise-local" {
+            let mut s = State {
+                ready: name == "--exercise-local",
+                ..Default::default()
+            };
             s.config.provider = "local".into();
             s.config.model = provider::local_models()
                 .into_iter()

@@ -14,6 +14,26 @@ pub struct Mic {
     pub peak: Arc<AtomicU32>,
 }
 impl Mic {
+    pub fn fixture() -> Self {
+        let (stop, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            rx.recv().map_err(|_| "Скасовано")?;
+            let mut data =
+                hound::WavReader::new(&include_bytes!("../../samples/quickfox.wav")[..]).unwrap();
+            assert_eq!(data.spec().channels, 1);
+            let pcm = data
+                .samples::<i16>()
+                .map(|x| x.unwrap() as f32 / 32768.)
+                .collect::<Vec<_>>();
+            wav(&pcm, data.spec().sample_rate)
+        });
+        Self {
+            worker,
+            stop,
+            peak: Arc::new(AtomicU32::new(0.06f32.to_bits())),
+        }
+    }
+
     pub fn start() -> Result<Self> {
         let (stop, rx) = std::sync::mpsc::channel();
         let (init, ready) = std::sync::mpsc::channel();
