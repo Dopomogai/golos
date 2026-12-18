@@ -1,12 +1,30 @@
 ---
-@purpose: "Source marketing copy for the golos product page: hero, features, privacy, FAQ, download, and roadmap blocks."
-@why: "Keeps launch-site wording in one place mapped by the release checklist and site README."
-@role: reference
-@stability: evolving
-@tags: [golos, product-page, marketing, copy, launch]
+"@purpose": "Source marketing copy for the golos product page: hero, features, privacy, FAQ, download, and roadmap blocks."
+"@why": "Keeps launch-site wording in one place mapped by the release checklist and site README."
+"@role": reference
+"@stability": evolving
+tags: [golos, product-page, marketing, copy, launch]
+answers: "Which copy and downloads belong on the Golos page?"
+title: "Golos product page copy"
+audience: "internal"
+owner: "golos"
+updated: "2026-12-18"
 related_docs: [site/README.md, RELEASE_CHECKLIST.md, docs/PRODUCT.md, docs/ROADMAP.md]
 ---
+Статус: current · Відповідає на: «Which copy and downloads belong on the Golos page?»
+
 # golos — product page copy
+
+## Rust preview draft
+
+Keep both v0.3.3 downloads unchanged. The section before Roadmap is a local
+preview for review. It uses synthetic Ukrainian speech and a sample UI. Review
+media eligibility and release status before publishing.
+
+**Teach golos the names you use.** Say “Tower seat” in a Ukrainian sentence.
+Review the spelling in your thread, then approve it for future dictation.
+When a Helium session grows long, golos starts a fresh one during a pause
+and keeps your dictionary.
 
 ## Hero
 

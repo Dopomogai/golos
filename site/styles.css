@@ -193,3 +193,16 @@ footer div { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center;
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+.rust-preview { display: grid; grid-template-columns: 0.82fr 1.18fr; gap: 52px; align-items: center; }
+.rust-preview .section-heading { margin: 0; }
+.rust-preview .section-heading h2 { font-size: clamp(40px, 4.6vw, 64px); }
+.rust-preview p:not(.kicker), .rust-preview figcaption, .rust-preview ol { color: #b6c0d1; }
+.rust-preview figure { margin: 0; min-width: 0; }
+.rust-preview video { display: block; width: 100%; height: auto; aspect-ratio: 16/9; background: var(--surface-2); border: 1px solid var(--line); border-radius: 18px; }
+.rust-preview figcaption, .rust-preview .preview-foot { margin: 16px 0; font-size: 14px; }
+.rust-preview summary { cursor: pointer; color: var(--lime); }
+.rust-preview li { margin: 8px 0; }
+@media (max-width: 860px) {
+  .rust-preview { grid-template-columns: minmax(0,1fr); gap: 32px; }
+}
