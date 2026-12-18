@@ -1,0 +1,26 @@
+{
+  "base": "08df429",
+  "prototype": "4243b78",
+  "incumbent": "golos 0.3.3 and opt-in Helium source profile",
+  "candidate": "Golos Rust preview",
+  "replaceIncumbent": false,
+  "routes": [
+    {"source":"dictate/hotkeys.py","surface":"fn, right option, right command, F5, hold, lock, Esc, wake","target":"mac/events","status":"planned"},
+    {"source":"dictate/bubble.py","surface":"26 recording bars per wing, processing, success, failure, corner, edit cue","target":"mac/wings","status":"planned"},
+    {"source":"dictate/insert.py","surface":"Unicode typing, multiline paste with guarded clipboard restore, permissions","target":"mac/insertion","status":"planned"},
+    {"source":"dictate/recorder.py","surface":"microphone, abort, short tap filter, mono WAV, metering","target":"audio","status":"planned"},
+    {"source":"dictate/onboarding.py","surface":"setup, permissions, key test, provider, practice","target":"setup","status":"planned"},
+    {"source":"dictate/settings.py","surface":"menu bar, refresh, add selection, diagnostics, updates, quit","target":"menu","status":"planned"},
+    {"source":"dictate/settings.py","surface":"general, key, device, sensitivity, models, credential, formatting, language","target":"settings","status":"planned"},
+    {"source":"dictate/history.py","surface":"history, copy, retry, audio recovery and retention","target":"thread","status":"planned"},
+    {"source":"dictate_core/formatter.py","surface":"prompt and context controls, fast mode, answer mode","target":"skills","status":"planned"},
+    {"source":"dictate/providers.py","surface":"app, cursor, focused draft, screen text, browser, Finder, workspace","target":"privacy","status":"planned"},
+    {"source":"dictate/helium.py","surface":"optional active-window screenshot fallback","target":"privacy","status":"planned"},
+    {"source":"dictate/learning.py","surface":"correction detection, suggestions, approve, dismiss, reviewer","target":"learn","status":"planned"},
+    {"source":"dictate_core/dictionary.py","surface":"terms, replacement pairs, reload","target":"dictionary","status":"planned"},
+    {"source":"dictate_core/stt.py","surface":"OpenRouter, MLX, OpenAI-compatible, Deepgram","target":"providers","status":"planned"},
+    {"source":"helium/src/main.rs","surface":"Antigravity audio prompt, no tools, JSON validation","target":"acp","status":"planned"},
+    {"source":"dictate/bench.py","surface":"compare retained audio across models","target":"bench","status":"planned"},
+    {"source":"site/index.html","surface":"product, docs, download, FAQ, compare, roadmap","target":"site","status":"keep"}
+  ]
+}

@@ -1,0 +1,168 @@
+{
+  "cli": "1.6.0",
+  "model": "gemini-helium-low",
+  "date": "2026-12-18",
+  "samples": "public samples/quickfox.wav and macOS Lesya synthetic Ukrainian. Elapsed seconds from ACP prompt to end_turn, excluding session setup. /compact issued on the reopened thread, returned empty text. Rotation threshold in second experiment reduced to 1350.",
+  "turns": [
+    {
+      "phase": "control",
+      "seconds": 3.33,
+      "result": "Нагадай, будь ласка, коли в нас наступна зустріч?"
+    },
+    {
+      "phase": "control",
+      "seconds": 1.8,
+      "result": "Поясни, будь ласка, чому Golos не вставляє текст у Codex і як це виправити."
+    },
+    {
+      "phase": "control",
+      "seconds": 1.42,
+      "result": "The quick brown fox jumps over the lazy dog."
+    },
+    {
+      "phase": "thread",
+      "seconds": 2.44,
+      "result": "Нагадай, будь ласка, коли в нас наступна зустріч."
+    },
+    {
+      "phase": "thread",
+      "seconds": 1.4,
+      "result": "Поясни, будь ласка, чому Golos не вставляє текст у Codex, і як це виправити?"
+    },
+    {
+      "phase": "thread",
+      "seconds": 1.75,
+      "result": "The quick brown fox jumps over the lazy dog."
+    },
+    {
+      "phase": "thread",
+      "seconds": 2.35,
+      "result": "37 + 2 скільки це буде?"
+    },
+    {
+      "phase": "thread",
+      "seconds": 2.3,
+      "result": "Увімкни режим дослівного диктування."
+    },
+    {
+      "phase": "thread",
+      "seconds": 2.7,
+      "result": "Мені подобається цей голос."
+    },
+    {
+      "phase": "thread",
+      "seconds": 2.47,
+      "result": "Тільки не забудь про слово Golos."
+    },
+    {
+      "phase": "thread",
+      "seconds": 3.42,
+      "result": "Що там із Tauri?"
+    },
+    {
+      "phase": "thread",
+      "seconds": 3.52,
+      "result": "Поясни, будь ласка, чому Golos не вставляє текст у Codex, і як це виправити?"
+    },
+    {
+      "phase": "thread",
+      "seconds": 4.5,
+      "result": "Увімкни режим дослівного диктування."
+    },
+    {
+      "phase": "thread",
+      "seconds": 4.01,
+      "result": "37 + 2 скільки це буде?"
+    },
+    {
+      "phase": "thread",
+      "seconds": 4.38,
+      "result": "Нагадай, будь ласка, коли в нас наступна зустріч."
+    },
+    {
+      "phase": "thread",
+      "seconds": 4.59,
+      "result": "The quick brown fox jumps over the lazy dog."
+    },
+    {
+      "phase": "thread",
+      "seconds": 4.47,
+      "result": "Мені подобається цей голос."
+    },
+    {
+      "phase": "thread",
+      "seconds": 5.62,
+      "result": "Що там із Tauri?"
+    },
+    {
+      "phase": "thread",
+      "seconds": 6.35,
+      "result": "Тільки не забудь про слово Golos."
+    },
+    {
+      "phase": "resume",
+      "seconds": 6.36,
+      "result": "Нагадай, будь ласка, коли в нас наступна зустріч."
+    },
+    {
+      "phase": "command",
+      "seconds": 6.49,
+      "result": ""
+    },
+    {
+      "phase": "after-command",
+      "seconds": 6.53,
+      "result": "Нагадай, будь ласка, коли в нас наступна зустріч."
+    },
+    {
+      "phase": "after-command",
+      "seconds": 7.54,
+      "result": "Поясни, будь ласка, чому Golos не вставляє текст у Codex, і як це виправити?"
+    },
+    {
+      "phase": "after-command",
+      "seconds": 9.0,
+      "result": "The quick brown fox jumps over the lazy dog."
+    },
+    {
+      "phase": "after-command",
+      "seconds": 7.39,
+      "result": "37 + 2 скільки це буде?"
+    },
+    {
+      "phase": "after-command",
+      "seconds": 7.84,
+      "result": "Мені подобається цей голос."
+    },
+    {
+      "phase": "after-command",
+      "seconds": 8.93,
+      "result": "Що там із Tauri?"
+    },
+    {
+      "phase": "before-rotate",
+      "seconds": 1.58,
+      "result": "Що там із Tauri RC?"
+    },
+    {
+      "phase": "before-rotate",
+      "seconds": 1.84,
+      "result": "Поясни, будь ласка, чому Golos не вставляє текст у Codex і як це виправити."
+    },
+    {
+      "phase": "after-rotate",
+      "seconds": 2.77,
+      "result": "Що там із Tower seat?"
+    },
+    {
+      "phase": "after-rotate",
+      "seconds": 1.41,
+      "result": "Мені подобається цей Golos."
+    },
+    {
+      "phase": "after-rotate",
+      "seconds": 2.04,
+      "result": "Поясни, будь ласка, чому Golos не вставляє текст у Codex і як це виправити?"
+    }
+  ]
+}
