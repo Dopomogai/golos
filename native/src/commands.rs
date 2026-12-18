@@ -79,7 +79,9 @@ fn normalize(text: &str) -> String {
         .strip_prefix("golos ")
         .or_else(|| key.strip_prefix("голос "))
     {
-        Some("надсилай") => "голос відправляй".into(),
+        // Whisper sometimes renders the unstressed и as е. Keep this
+        // alias exact, including the prefix, and subject to phrase validation.
+        Some("надсилай" | "надселай") => "голос відправляй".into(),
         Some(tail) => format!("голос {tail}"),
         None => key,
     }
@@ -408,6 +410,33 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     #[test]
+    fn send_alias_requires_an_enabled_whole_phrase() {
+        let mut c = Settings::default();
+        for phrase in ["Голос, надселай.", "Golos, надселай!", "Golos, надсилай."]
+        {
+            assert_eq!(c.recognize(phrase), Some(Intent::Send));
+        }
+        for phrase in [
+            "надселай",
+            "голос не надселай",
+            "Голос надселай?",
+            "«Голос, надселай»",
+            "Скажи Голос надселай",
+            "Голос, надселай потім",
+            "Голос, надселай. Голос, надселай.",
+        ] {
+            assert_eq!(c.recognize(phrase), None);
+        }
+        c.phrases.insert(Intent::Done, "Golos надселай".into());
+        assert!(c.validate().is_err());
+        c.phrases.remove(&Intent::Done);
+        c.phrases
+            .insert(Intent::Send, "Підготуй до відправки".into());
+        assert_eq!(c.recognize("Голос надселай"), None);
+        c.phrases.remove(&Intent::Send);
+        assert_eq!(c.recognize("Голос надселай"), None);
+    }
+    #[test]
     fn matches_only_the_whole_utterance() {
         let mut c = Settings::default();
         assert!(!c.active("clean", false));
@@ -627,6 +656,31 @@ mod worker_tests {
         ));
         assert_eq!(hit.action, Intent::Learned);
         assert_eq!(hit.cut, Some(0));
+    }
+    #[test]
+    #[ignore = "local 16 kHz dictation ending in a separate send command, no UI or network"]
+    fn offline_send_recording() {
+        let path = std::env::var_os("GOLOS_SEND_REPLAY").unwrap();
+        let mut wav = hound::WavReader::open(path).unwrap();
+        assert_eq!((wav.spec().channels, wav.spec().sample_rate), (1, 16000));
+        let data: Vec<_> = wav
+            .samples::<i16>()
+            .map(|s| s.unwrap() as f32 / 32768.)
+            .collect();
+        let len = data.len();
+        let listener = listen(
+            data,
+            Settings {
+                enabled: true,
+                ..Default::default()
+            },
+        );
+        let hit = wait(&listener);
+        assert_eq!(hit.action, Intent::Send);
+        let cut = hit.cut.unwrap();
+        assert!(cut > 0 && cut < len);
+        println!("Send matched, keeping {} ms of dictation", cut / 16);
+        assert!(listener.poll().is_none());
     }
     #[test]
     #[ignore = "local replay of an isolated command fixture, no actions or transcripts logged"]

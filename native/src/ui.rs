@@ -452,6 +452,14 @@ impl Ui {
             let _: () = msg_send![self.button,setToolTip:&*string(&crate::locale::notice(tip,self.english))];
         }
     }
+    pub fn show_send_prompt(&mut self) {
+        let label = if self.english {
+            "↗ Send?"
+        } else {
+            "↗ Надіслати?"
+        };
+        self.label(label, "Підтвердьте надсилання в меню Golos");
+    }
     pub fn offer_send(&self, target: Option<&crate::mac::Target>) {
         unsafe {
             if let Some(t) = target {

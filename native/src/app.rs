@@ -436,7 +436,7 @@ impl App {
                     if !initial.is_empty() && t.title == initial && t.matches() && t.supports_send()
                     {
                         self.ui.offer_send(Some(t));
-                        self.ui.label("↗ ?", "Підтвердьте надсилання в меню Golos");
+                        self.ui.show_send_prompt();
                         self.draft = Some(mac::Draft {
                             target: self.target.take().unwrap(),
                             text: row.text.clone(),
@@ -444,6 +444,15 @@ impl App {
                         });
                         self.last_notice = "Підтвердьте надсилання в меню Golos".into();
                     }
+                }
+                if !self.practice && self.draft.is_none() {
+                    self.hide = now() + 4500;
+                    let label = if self.state.english {
+                        "Manual send"
+                    } else {
+                        "Вручну"
+                    };
+                    self.ui.label(label, &self.last_notice);
                 }
             } else if !private
                 && !self.practice
@@ -702,7 +711,7 @@ impl App {
         if self.phase >= 4 && t >= self.hide {
             self.phase = 0;
             if self.draft.is_some() {
-                self.ui.label("↗ ?", "Підтвердьте надсилання в меню Golos");
+                self.ui.show_send_prompt();
             } else if self.private_next {
                 self.ui.label("◇", "Приватна фраза · лише локально")
             } else {
