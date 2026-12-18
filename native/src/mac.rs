@@ -528,10 +528,18 @@ impl Paste {
         }
     }
 }
-pub fn insert(text: &str, restore: bool) -> Result<Option<Paste>> {
+pub fn insert(text: &str, restore: bool, private: bool) -> Result<Option<Paste>> {
     unsafe {
         if !trusted() {
             return Err("Потрібен дозвіл Доступність".into());
+        }
+        if private {
+            // Keep private dictation away from pasteboard history services.
+            let line = text.replace('\n', " ");
+            if type_chunks(&line, |utf| post(0, 0, utf)) {
+                return Ok(None);
+            }
+            return Err("Приватну фразу не вставлено".into());
         }
         if !text.contains('\n') && text.encode_utf16().count() <= 160 {
             if type_chunks(text, |utf| post(0, 0, utf)) {

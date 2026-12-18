@@ -68,7 +68,7 @@ fn worker(work: Receiver<Work>, send: Sender<Event>) {
                 });
             }
             Work::Run(job, mut row) => {
-                let test = row.status == "test";
+                let test = matches!(row.status.as_str(), "test" | "private");
                 let mut isolated = None;
                 let slot = if test { &mut isolated } else { &mut link };
                 let start = Instant::now();
@@ -99,6 +99,39 @@ fn worker(work: Receiver<Work>, send: Sender<Event>) {
 #[path = "probe.rs"]
 mod probe;
 use probe::Probe;
+fn private_settings(model: String, language: String) -> Config {
+    Config {
+        provider: "local".into(),
+        model,
+        language,
+        learn: "off".into(),
+        terms: vec![],
+        continuous: false,
+        history: false,
+        restore: true,
+        ..Config::default()
+    }
+}
+fn private_config(current: &Config) -> Result<Config> {
+    let models = provider::local_models();
+    let msg="Потрібні whisper-cli і локальна модель. Хмарне диктування призупинено до вимкнення приватного режиму.";
+    crate::find_bin("whisper-cli", "GOLOS_WHISPER").ok_or(msg)?;
+    let model = models
+        .iter()
+        .find(|m| **m == current.model)
+        .or_else(|| models.iter().find(|m| m.ends_with("ggml-base.bin")))
+        .or_else(|| models.first())
+        .ok_or(msg)?;
+    Ok(private_settings(model.clone(), current.language.clone()))
+}
+#[test]
+fn privacy_never_inherits_cloud_settings() {
+    let c = private_settings("missing.bin".into(), "uk".into());
+    assert_eq!(c.provider, "local");
+    assert!(!c.retain && !c.history && !c.context && !c.screen && !c.continuous);
+    assert!(c.terms.is_empty() && c.skills.is_empty() && c.pairs.is_empty());
+    assert_eq!(c.learn, "off");
+}
 struct Watch {
     id: u64,
     original: String,
@@ -133,6 +166,8 @@ struct App {
     models: Vec<String>,
     ready: bool,
     practice: bool,
+    private_next: bool,
+    private_model: Option<String>,
     rotation: Option<Receiver<Result<Link>>>,
     retry_after: u64,
     probe: Option<Probe>,
@@ -175,6 +210,8 @@ pub fn start(state: State, smoke: bool) {
             models: vec![],
             ready: false,
             practice: false,
+            private_next: false,
+            private_model: None,
             rotation: None,
             retry_after: 0,
             probe,
@@ -234,12 +271,21 @@ impl App {
     fn finish(&mut self, mut row: Row, ok: bool) {
         self.busy = false;
         self.last_active = now();
+        let private = row.status == "private";
+        if private {
+            self.private_model = None;
+            self.private_next = false;
+        }
         if ok {
             row.status = "inserted".into();
             self.phase = 4;
             self.hide = now() + 1100;
             self.ui.label("✓", "Вставлено");
-            if !self.practice && self.state.config.learn != "off" && self.state.config.history {
+            if !private
+                && !self.practice
+                && self.state.config.learn != "off"
+                && self.state.config.history
+            {
                 if let Some(target) = self.target.take() {
                     // Posted key and paste events arrive asynchronously in the target.
                     // Only learn after we actually observe this insertion, never an unrelated field.
@@ -267,13 +313,26 @@ impl App {
         } else {
             row.status = "error".into();
             if row.error.is_empty() {
-                row.error = "Фокус змінився. Скопіюйте текст із треду.".into()
+                row.error = if private || !self.state.config.history {
+                    "Фокус змінився. Текст не вставлено.".into()
+                } else {
+                    "Фокус змінився. Скопіюйте текст із треду.".into()
+                }
             }
             self.show(&row.error, true)
         }
         self.target = None;
-        self.state.push(row);
-        self.persist()
+        if private {
+            self.last_notice = if ok {
+                "Приватну фразу оброблено локально без запису в історію.".into()
+            } else {
+                "Приватну фразу скасовано або не вдалося вставити. Текст не збережено.".into()
+            };
+            self.sync()
+        } else {
+            self.state.push(row);
+            self.persist()
+        }
     }
     fn done(&mut self, row: Row, session: Session) {
         if row.status == "test" {
@@ -300,6 +359,10 @@ impl App {
             self.finish(row, false);
             return;
         }
+        if self.practice && row.status == "private" {
+            self.finish(row, false);
+            return;
+        }
         if self.practice {
             self.ui.js(&format!("practiceResult({})", json!(row.text)));
             self.finish(row, true);
@@ -312,7 +375,11 @@ impl App {
         if let Some(prev) = self.restore.take() {
             prev.finish()
         }
-        match mac::insert(&row.text, self.state.config.restore) {
+        match mac::insert(
+            &row.text,
+            self.state.config.restore,
+            row.status == "private",
+        ) {
             Ok(None) => self.finish(row, true),
             Ok(Some(p)) => self.pending = Some((p, row)),
             Err(e) => {
@@ -364,7 +431,11 @@ impl App {
         }
         if self.phase >= 4 && t >= self.hide {
             self.phase = 0;
-            self.ui.label("◉", "Golos")
+            if self.private_next {
+                self.ui.label("◇", "Приватна фраза · лише локально")
+            } else {
+                self.ui.label("◉", "Golos")
+            }
         }
         if self.mic.is_some() && t.saturating_sub(self.started) >= 300000 {
             self.locked = false;
@@ -385,11 +456,16 @@ impl App {
             }
             if self.mic.is_none() && !self.busy && self.state.ready {
                 self.observe();
-                if self.state.session.idle_due(
-                    &self.state.config,
-                    t.saturating_sub(self.last_active),
-                    self.watch.as_ref().is_some_and(|w| !w.previous.is_empty()),
-                ) {
+                if t.saturating_sub(self.last_active) >= 5000 && self.state.daily_review(t) {
+                    self.persist()
+                }
+                if !self.private_next
+                    && self.state.session.idle_due(
+                        &self.state.config,
+                        t.saturating_sub(self.last_active),
+                        self.watch.as_ref().is_some_and(|w| !w.previous.is_empty()),
+                    )
+                {
                     self.rotate_idle(t);
                 }
             }
@@ -508,23 +584,38 @@ impl App {
             self.ui.open("providers");
             return Err("Виберіть підключення і натисніть «Зберегти»".into());
         }
+        self.private_model = if self.private_next {
+            if target.pid == std::process::id() as i32 {
+                return Err("Виберіть поле в іншій програмі для приватної фрази".into());
+            }
+            Some(private_config(&self.state.config)?.model)
+        } else {
+            None
+        };
         let mic = if self.probe.is_some() {
             Mic::fixture()
         } else {
             Mic::start()?
         };
-        if self.state.config.provider == "helium" {
+        if !self.private_next && self.state.config.provider == "helium" {
             let _ = self.work.send(Work::Warm(self.state.session.clone()));
         }
         self.practice = target.pid == std::process::id() as i32;
         if self.practice {
             self.ui.open("setup");
+            if self.probe.is_some() {
+                self.ui.js("practiceResult('')");
+            }
         }
         self.started = now();
         self.mic = Some(mic);
         self.target = Some(target);
         self.phase = 1;
-        self.ui.label("●", "Запис");
+        if self.private_next {
+            self.ui.label("● ◇", "Приватно · Whisper")
+        } else {
+            self.ui.label("●", "Запис")
+        };
         Ok(())
     }
     fn release(&mut self) {
@@ -570,6 +661,11 @@ impl App {
             status: "voice".into(),
             ..Default::default()
         };
+        if self.private_model.is_some() {
+            row.status = "private".into();
+            self.dispatch(row, wav, Value::Null, None);
+            return;
+        }
         let mut ctx = Value::Null;
         let mut image = None;
         if !self.practice
@@ -594,7 +690,7 @@ impl App {
         self.phase = 3;
         self.cancelled = false;
         self.ui.label("•••", "Обробка");
-        let test = row.status == "test";
+        let test = matches!(row.status.as_str(), "test" | "private");
         let mut c = self.state.config.clone();
         if test {
             c.terms.clear();
@@ -602,6 +698,9 @@ impl App {
             c.skills.clear();
             c.continuous = false;
             c.context = false
+        }
+        if row.status == "private" {
+            c = private_settings(self.private_model.clone().unwrap_or_default(), c.language);
         }
         row.provider = c.provider.clone();
         row.mode = c.mode.clone();
@@ -682,6 +781,24 @@ impl App {
                 }
                 7 => open("https://github.com/Dopomogai/golos/releases"),
                 8 => self.diagnostics()?,
+                10 if !self.busy && self.mic.is_none() => {
+                    self.private_next = !self.private_next;
+                    self.private_model = None;
+                    self.watch = None;
+                    self.invalidate_candidate();
+                    self.phase = 0;
+                    if self.private_next {
+                        self.ui.label("◇", "Приватна фраза · лише локально");
+                        private_config(&self.state.config)?;
+                        self.show(
+                            "Наступна фраза через Whisper. Без історії, контексту та навчання.",
+                            false,
+                        );
+                    } else {
+                        self.ui.label("◉", "Golos");
+                        self.show("Приватне диктування вимкнено.", false);
+                    }
+                }
                 9 => {
                     if let Some(p) = self.restore.take() {
                         p.finish()
@@ -960,6 +1077,8 @@ impl App {
                 }
                 self.state.rows.clear();
                 self.state.suggestions.clear();
+                self.state.review.clear();
+                self.state.reviewed_at = 0;
             }
             _ => return Err("Дія недоступна".into()),
         }

@@ -168,6 +168,7 @@ pub struct Ui {
     start: u64,
     gap: f64,
     pub smoke: bool,
+    reduced: bool,
 }
 impl Ui {
     pub unsafe fn init(smoke: bool) -> Self {
@@ -244,6 +245,7 @@ impl Ui {
             "Перевірити оновлення",
             "Зберегти діагностику",
             "Завершити Golos",
+            "Приватна фраза · увімкнути або скасувати",
         ]
         .iter()
         .enumerate()
@@ -277,6 +279,7 @@ impl Ui {
             start: 0,
             gap: 0.,
             smoke,
+            reduced: false,
         };
         ui.label("◉", "Golos · утримуйте fn");
         ui
@@ -340,6 +343,8 @@ impl Ui {
         unsafe {
             if phase != self.phase {
                 self.start = now();
+                let ws: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
+                self.reduced = msg_send![ws, accessibilityDisplayShouldReduceMotion];
                 if self.phase == 0 && phase != 0 {
                     let screen: Id = msg_send![class!(NSScreen), mainScreen];
                     if screen.is_null() {
@@ -383,7 +388,12 @@ impl Ui {
                     v.phase = phase;
                     v.age = now().saturating_sub(self.start) as f64 / 1000.;
                     v.gap = self.gap;
-                    if phase <= 2 {
+                    if self.reduced {
+                        v.age = 0.4;
+                        for (i, h) in v.levels.iter_mut().enumerate() {
+                            *h = 0.55 * (1. - i as f64 / 28.)
+                        }
+                    } else if phase <= 2 {
                         v.levels.rotate_right(1);
                         v.levels[0] = 0.35 * v.levels[1] + 0.65 * meter(level);
                     }

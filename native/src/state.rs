@@ -193,8 +193,41 @@ pub struct State {
     pub ready: bool,
     pub recent: Vec<String>,
     pub last_turn: u64,
+    pub reviewed_at: u64,
+    pub review: Vec<[String; 2]>,
 }
 impl State {
+    pub fn daily_review(&mut self, t: u64) -> bool {
+        if !self.config.history
+            || self.config.learn == "off"
+            || self.suggestions.is_empty()
+            || t.saturating_sub(self.reviewed_at) < 86_400_000
+        {
+            return false;
+        }
+        let mut ranked = self
+            .suggestions
+            .iter()
+            .filter(|s| {
+                !s.applied
+                    && !s.dismissed
+                    && !self.config.pairs.iter().any(|p| p[0] == s.pair[0])
+                    && !self.suggestions.iter().any(|other| {
+                        !other.dismissed && other.pair[0] == s.pair[0] && other.pair[1] != s.pair[1]
+                    })
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by_key(|s| {
+            std::cmp::Reverse((
+                s.examples.len(),
+                s.sessions.len(),
+                s.examples.last().copied(),
+            ))
+        });
+        self.review = ranked.into_iter().take(5).map(|s| s.pair.clone()).collect();
+        self.reviewed_at = t;
+        true
+    }
     pub fn load() -> Result<Self> {
         let p = root().join("state.json");
         if !p.exists() {
@@ -422,4 +455,18 @@ mod tests {
         assert_eq!(s.config.terms[0], "Golos");
         assert!(s.recent.is_empty());
     }
+}
+
+#[test]
+fn review_limits_and_defers_ambiguity() {
+    let mut state = State::default();
+    for i in 1..=8 {
+        state.observe(i, "a", [format!("name{i}"), "Title".into()])
+    }
+    state.observe(9, "a", ["name8".into(), "Unknown".into()]);
+    assert!(state.daily_review(100_000_000));
+    assert_eq!(state.review.len(), 5);
+    assert_eq!(state.review[0][0], "name7");
+    assert!(!state.daily_review(100_000_001));
+    assert!(state.config.pairs.is_empty());
 }

@@ -551,6 +551,12 @@
       padding-bottom: 0;
       scroll-padding-bottom: 75px;
     }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
   </style>
   <aside>
     <div class="logo">
@@ -967,13 +973,29 @@
       );
     }
     function dictionary() {
+      const rank = (s) =>
+        s.applied
+          ? -1
+          : (state.review || []).findIndex(
+              (p) => p[0] === s.pair[0] && p[1] === s.pair[1],
+            );
       let suggestions = state.suggestions
-        .map((s, i) =>
+        .map((s, i) => ({ s, i, priority: rank(s) }))
+        .sort(
+          (a, b) =>
+            (a.priority < 0 ? 10 : a.priority) -
+            (b.priority < 0 ? 10 : b.priority),
+        )
+        .map(({ s, i, priority }) =>
           s.dismissed
             ? ""
             : line(
                 esc(s.pair.join(" → ")),
-                s.applied ? "Збережено" : "Виправлень — " + s.examples.length,
+                s.applied
+                  ? "Збережено"
+                  : (priority >= 0 ? "Огляд дня · " : "") +
+                      "Виправлень — " +
+                      s.examples.length,
                 s.applied
                   ? btn("undo", "Відкотити", "", i)
                   : btn("dismiss", "Пропустити", "ghost", i) +
