@@ -30,7 +30,7 @@ int golos_recognize(const char *model) {
     p.greedy.best_of = 1;
     p.temperature_inc = 0;
     p.language = "uk";
-    p.initial_prompt = "Голос, готово. Голос, коротше. Голос, скасуй. Голос, відправляй.";
+    p.initial_prompt = "Голос, готово. Голос, коротше. Голос, скасуй. Голос, відправляй. Голос, надсилай.";
     int n;
     float pcm[96000];
     while (fread(&n, sizeof n, 1, stdin) == 1 && n > 0 && n <= 96000) {

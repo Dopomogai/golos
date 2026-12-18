@@ -145,6 +145,7 @@ pub fn message(uk: &str, english: bool) -> &str {
  "Команди недоступні. Завершіть запис клавішею."=>"Commands unavailable. Use the shortcut to finish recording.",
  "Чернетка залишилась у полі. Надішліть її вручну."=>"Draft left in the text field. Send it manually.",
  "Вправа завершена. Надсилання імітовано."=>"Practice complete. Sending was simulated.",
+ "Перевіряю чернетку"=>"Checking draft",
  "Підтвердьте надсилання в меню Golos"=>"Confirm sending in the Golos menu",
  "Натиснуто кнопку надсилання. Перевірте чат."=>"Send button pressed. Check the conversation.",
  "Надсилання не підтверджено. Перевірте чат."=>"Send unconfirmed. Check the conversation.",

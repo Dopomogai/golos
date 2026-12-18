@@ -681,7 +681,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 14</span>
+    <span id="version">0.4.0 · alpha 15</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -1709,6 +1709,16 @@
           (v.enabled ? "checked" : "") +
           "></label>" +
           (warning ? '<p class="notice">' + warning + "</p>" : "") +
+          '<label class="line"><div>' +
+          tr("Надсилати без підтвердження", "Send without confirmation") +
+          '<p class="hint">' +
+          tr(
+            "Почніть у порожньому полі з fn + пробіл. Після паузи скажіть «Голос, надсилай» або свою команду. Golos вставить текст і натисне кнопку надсилання, якщо зможе перевірити чат і текст.",
+            "Start in an empty message field with fn + space. Pause and say “Golos, send” or your custom command. Golos inserts the text and presses Send if it can verify the destination and text.",
+          ) +
+          '</p></div><input type="checkbox" data-voice="auto_send" ' +
+          (v.auto_send ? "checked" : "") +
+          "></label>" +
           '<div class="grid"><label>' +
           tr("Мова команд", "Command language") +
           '<select data-voice="en">' +
@@ -1757,8 +1767,8 @@
           "</div>" +
           "<small>" +
           tr(
-            "Редагування Helium використовує окремий запит з текстом чернетки. Для надсилання натисніть «↗ Надіслати?» у рядку меню й підтвердьте протягом 15 секунд. Якщо кнопку або вікно не вдалося перевірити, надішліть вручну. У вправі нічого не надсилається.",
-            "Helium edits use a separate request with the draft text. To send, click “↗ Send?” in the menu bar and confirm within 15 seconds. If the button or window cannot be verified, send manually. Practice never sends a message.",
+            "Редагування Helium використовує окремий запит з текстом чернетки. Якщо автонадсилання вимкнено, підтвердьте через «↗ Надіслати?» протягом 15 секунд. Позначка «Вручну» означає, що чернетку треба надіслати самостійно. У вправі нічого не надсилається.",
+            "Helium edits use a separate request with the draft text. With automatic sending off, confirm via “↗ Send?” within 15 seconds. “Manual send” means you need to send the draft yourself. Practice never sends a message.",
           ) +
           "</small>" +
           '<div class="row">' +
@@ -2109,6 +2119,7 @@
       const voice = state.config.commands;
       voice.phrases.learned ??= state.presets[Number(voice.en)].learned || "";
       voice.selection ??= false;
+      voice.auto_send ??= false;
       state.config.per_app ??= false;
       if (!dirty) {
         c = JSON.parse(JSON.stringify(data.config));
@@ -2163,6 +2174,7 @@
         const v = c.commands;
         if (voice === "enabled") v.enabled = e.target.checked;
         if (voice === "selection") v.selection = e.target.checked;
+        if (voice === "auto_send") v.auto_send = e.target.checked;
         if (voice === "silence") v.silence = Number(e.target.value);
         if (voice === "en") {
           const next = e.target.value === "en";

@@ -211,7 +211,7 @@ struct App {
     listener: Option<Listener>,
     command: Option<Intent>,
     draft: Option<mac::Draft>,
-    command_window: Option<String>,
+    command_window: Option<(String, bool)>,
     target: Option<Target>,
     locked: bool,
     busy: bool,
@@ -360,7 +360,7 @@ impl App {
         data["listening"] = json!(mac::check(self.tap));
         if !self.ui.smoke {
             let path = root().join("startup-status.json");
-            let flags = json!({"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"commands":self.state.config.commands.enabled,"wake":self.voice.armed_until!=0,"configured":self.state.ready,"listening":data["listening"]});
+            let flags = json!({"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"commands":self.state.config.commands.enabled,"auto_send":self.state.config.commands.auto_send,"wake":self.voice.armed_until!=0,"configured":self.state.ready,"listening":data["listening"]});
             if !path.is_symlink() && fs::read(&path).ok() != serde_json::to_vec(&flags).ok() {
                 let _ = save(&path, &flags);
             }
@@ -412,6 +412,30 @@ impl App {
             self.ui.label("◉", "Golos");
         }
     }
+    fn poll_delivery(&mut self, t: u64) {
+        use mac::Delivery::*;
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        let (label, notice) = match draft.poll_auto(t) {
+            Wait => return,
+            Pressed => ("↗ ✓", "Натиснуто кнопку надсилання. Перевірте чат."),
+            Manual => (
+                if self.state.english {
+                    "Manual send"
+                } else {
+                    "Вручну"
+                },
+                "Чернетка залишилась у полі. Надішліть її вручну.",
+            ),
+            Uncertain => ("↗ !", "Надсилання не підтверджено. Перевірте чат."),
+        };
+        self.draft = None;
+        self.phase = 4;
+        self.hide = t + 4000;
+        self.ui.label(label, notice);
+        self.show(notice, false);
+    }
     fn finish(&mut self, mut row: Row, ok: bool) {
         self.busy = false;
         self.last_active = now();
@@ -429,20 +453,27 @@ impl App {
                 self.last_notice = "Чернетка залишилась у полі. Надішліть її вручну.".into();
                 if self.practice {
                     self.last_notice = "Вправа завершена. Надсилання імітовано.".into();
-                } else if let (Some(t), Some(initial)) =
+                } else if let (Some(t), Some((initial, automatic))) =
                     (self.target.as_mut(), self.command_window.take())
                 {
                     t.load_title();
                     if !initial.is_empty() && t.title == initial && t.matches() && t.supports_send()
                     {
-                        self.ui.offer_send(Some(t));
-                        self.ui.show_send_prompt();
+                        let at = now();
+                        if automatic {
+                            self.ui.label("↗ …", "Перевіряю чернетку");
+                            self.last_notice = "Перевіряю чернетку".into();
+                        } else {
+                            self.ui.offer_send(Some(t));
+                            self.ui.show_send_prompt();
+                            self.last_notice = "Підтвердьте надсилання в меню Golos".into();
+                        }
                         self.draft = Some(mac::Draft {
                             target: self.target.take().unwrap(),
                             text: row.text.clone(),
-                            expires: now() + 15000,
+                            expires: at + if automatic { 2000 } else { 15000 },
+                            automatic: automatic.then(|| mac::AutoSend::new(at)),
                         });
-                        self.last_notice = "Підтвердьте надсилання в меню Golos".into();
                     }
                 }
                 if !self.practice && self.draft.is_none() {
@@ -564,6 +595,18 @@ impl App {
         if !row.error.is_empty() || self.cancelled || row.status == "retry" {
             self.finish(row, false);
             return;
+        }
+        // A change while transcription is in flight must never arm an automatic send.
+        if row.command == Some(Intent::Send)
+            && self.command_window.as_ref().is_some_and(|(_, auto)| *auto)
+            && (!self.state.config.commands.auto_send
+                || !self.state.config.commands.enabled
+                || !self
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| t.matches() && t.value().is_empty()))
+        {
+            self.command_window = None;
         }
         if self.practice && row.status == "private" {
             self.finish(row, false);
@@ -704,14 +747,17 @@ impl App {
         if self.restore.as_ref().is_some_and(|p| t >= p.at) {
             self.restore.take().unwrap().finish()
         }
+        self.poll_delivery(t);
         if self.draft.as_ref().is_some_and(|d| t >= d.expires) {
             self.clear_draft();
             self.show("Чернетка залишилась у полі. Надішліть її вручну.", false);
         }
         if self.phase >= 4 && t >= self.hide {
             self.phase = 0;
-            if self.draft.is_some() {
-                self.ui.show_send_prompt();
+            if let Some(draft) = &self.draft {
+                if draft.automatic.is_none() {
+                    self.ui.show_send_prompt();
+                }
             } else if self.private_next {
                 self.ui.label("◇", "Приватна фраза · лише локально")
             } else {
@@ -1160,7 +1206,12 @@ impl App {
                         {
                             if let Some(t) = self.target.as_mut().filter(|t| t.supports_send()) {
                                 t.load_title();
-                                self.command_window = Some(t.title.clone());
+                                let automatic = c.commands.auto_send;
+                                if !self.voice.by_voice
+                                    && (!automatic || (t.editable() && t.value().is_empty()))
+                                {
+                                    self.command_window = Some((t.title.clone(), automatic));
+                                }
                             }
                         }
                     }
@@ -1503,6 +1554,7 @@ impl App {
                         self.reset("reset", false);
                     }
                     mac::configure(&config.key, &config.handsfree);
+                    self.command_window = None;
                     self.state.config = config;
                 }
                 self.state.ready = true;

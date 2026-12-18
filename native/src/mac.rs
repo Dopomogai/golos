@@ -46,6 +46,7 @@ extern "C" {
 extern "C" {
     fn CFRelease(x: Ptr);
     fn CFEqual(x: Ptr, y: Ptr) -> bool;
+    static kCFBooleanTrue: Ptr;
     fn CFGetTypeID(x: Ptr) -> usize;
     fn CFStringGetTypeID() -> usize;
     fn CFArrayGetTypeID() -> usize;
@@ -839,12 +840,45 @@ pub fn check_insertion() {
     }
 }
 
-// Explicit menu confirmation only, with a fresh check of the destination.
+// Both delivery modes require a fresh check of the destination.
 // Never synthesize Return or search other windows for a substitute button.
 pub struct Draft {
     pub target: Target,
     pub text: String,
     pub expires: u64,
+    pub automatic: Option<AutoSend>,
+}
+
+// Wait for asynchronous paste and composer updates. Only absence of the
+// inserted text or an enabled button can be retried, never a button press.
+pub struct AutoSend {
+    next: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Wait,
+    Manual,
+    Pressed,
+    Uncertain,
+}
+impl AutoSend {
+    pub fn new(now: u64) -> Self {
+        Self { next: now + 160 }
+    }
+    fn poll(&mut self, now: u64, expires: u64, try_once: impl FnOnce() -> Delivery) -> Delivery {
+        if now >= expires {
+            return Delivery::Manual;
+        }
+        if now < self.next {
+            return Delivery::Wait;
+        }
+        self.next = now + 120;
+        let result = try_once();
+        if result != Delivery::Wait {
+            self.next = u64::MAX;
+        }
+        result
+    }
 }
 fn send_label(label: &str) -> bool {
     matches!(
@@ -853,62 +887,129 @@ fn send_label(label: &str) -> bool {
     )
 }
 impl Draft {
+    pub fn poll_auto(&mut self, now: u64) -> Delivery {
+        let Some(mut schedule) = self.automatic.take() else {
+            return Delivery::Wait;
+        };
+        let result = schedule.poll(now, self.expires, || self.attempt());
+        if result == Delivery::Wait {
+            self.automatic = Some(schedule);
+        }
+        result
+    }
     pub fn confirm(mut self) -> bool {
+        self.automatic.is_none() && self.attempt() == Delivery::Pressed
+    }
+    fn attempt(&mut self) -> Delivery {
+        use Delivery::*;
         let t = &mut self.target;
-        if self.expires <= crate::state::now()
-            || !t.matches()
-            || self.text.trim().is_empty()
-            || t.value() != self.text
-        {
-            return false;
+        if self.expires <= crate::state::now() || !t.matches() || self.text.trim().is_empty() {
+            return Manual;
+        }
+        let current = t.value();
+        if current.is_empty() {
+            return Wait;
+        }
+        if current != self.text {
+            return Manual;
         }
         let title = t.title.clone();
         t.load_title();
         if title.trim().is_empty() || title != t.title || !t.supports_send() {
-            return false;
+            return Manual;
         }
         unsafe {
             let Some(field) = t.field.as_ref() else {
-                return false;
+                return Manual;
             };
             let Some(parent) = attr(field.0, "AXParent") else {
-                return false;
+                return Manual;
             };
             let Some(children) = attr(parent.0, "AXChildren") else {
-                return false;
+                return Manual;
             };
             if CFGetTypeID(children.0) != CFArrayGetTypeID() || CFArrayGetCount(children.0) > 24 {
-                return false;
+                return Manual;
             }
             let mut button = None;
+            let mut has_field = false;
             for i in 0..CFArrayGetCount(children.0) {
                 let node = CFArrayGetValueAtIndex(children.0, i);
+                if CFEqual(node, field.0) {
+                    has_field = true;
+                    continue;
+                }
                 if text(node, "AXRole") != "AXButton" {
                     continue;
                 }
                 if send_label(&text(node, "AXTitle")) || send_label(&text(node, "AXDescription")) {
                     if button.is_some() {
-                        return false;
+                        return Manual;
                     }
                     button = Some(node);
                 }
             }
-            let Some(node) = button else { return false };
+            if !has_field {
+                return Manual;
+            }
+            let Some(node) = button else { return Wait };
+            if !attr(node, "AXEnabled").is_some_and(|v| CFEqual(v.0, kCFBooleanTrue)) {
+                return Wait;
+            }
             let mut pid = 0;
             if AXUIElementGetPid(node, &mut pid) != 0
                 || pid != t.pid
                 || !t.matches()
                 || t.value() != self.text
             {
-                return false;
+                return Manual;
             }
             t.load_title();
             if title != t.title || self.expires <= crate::state::now() {
-                return false;
+                return Manual;
             }
-            AXUIElementPerformAction(node, &*NSString::from_str("AXPress")) == 0
+            if AXUIElementPerformAction(node, &*NSString::from_str("AXPress")) == 0 {
+                Pressed
+            } else {
+                // A timeout can also mean that the click has already happened.
+                Uncertain
+            }
         }
     }
+}
+
+#[test]
+fn local_send_exercise_presses_once_even_after_an_ambiguous_result() {
+    use Delivery::*;
+    for outcome in [Pressed, Uncertain, Manual] {
+        let mut s = AutoSend::new(0);
+        let mut presses = 0;
+        for time in [0, 170, 190, 310, 500, 1800] {
+            let result = s.poll(time, 1500, || {
+                if time < 300 {
+                    return Wait;
+                }
+                presses += 1;
+                outcome
+            });
+            if time == 310 {
+                assert_eq!(result, outcome);
+            }
+            if time == 1800 {
+                assert_eq!(result, Manual);
+            }
+        }
+        assert_eq!(presses, 1);
+    }
+    let mut draft = Draft {
+        target: Target::fixture(),
+        text: "demo".into(),
+        expires: 500,
+        automatic: Some(AutoSend::new(0)),
+    };
+    assert_eq!(draft.poll_auto(100), Wait);
+    assert_eq!(draft.poll_auto(501), Manual);
+    assert!(draft.automatic.is_none());
 }
 
 #[test]
@@ -919,7 +1020,8 @@ fn only_explicit_send_buttons() {
     assert!(!Draft {
         target: Target::fixture(),
         text: "demo".into(),
-        expires: 0
+        expires: 0,
+        automatic: None
     }
     .confirm());
 }

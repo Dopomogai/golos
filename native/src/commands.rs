@@ -55,6 +55,7 @@ pub struct Settings {
     pub phrases: BTreeMap<Intent, String>,
     pub silence: u8,
     pub selection: bool,
+    pub auto_send: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -64,6 +65,7 @@ impl Default for Settings {
             phrases: defaults(false),
             silence: 0,
             selection: false,
+            auto_send: false,
         }
     }
 }
@@ -409,6 +411,18 @@ pub fn edit(action: Intent, text: String, provider: &str) -> Result<String> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+    #[test]
+    fn auto_send_is_opt_in_and_round_trips() {
+        let mut c: Settings = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert!(!c.auto_send);
+        c.auto_send = true;
+        let restored: Settings = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+        assert!(restored.auto_send);
+        assert_eq!(restored.recognize("Голос, готово"), Some(Intent::Done));
+        assert_eq!(restored.recognize("А голос надсилай"), None);
+        assert_eq!(restored.recognize("Голос на целой"), None);
+    }
+
     #[test]
     fn send_alias_requires_an_enabled_whole_phrase() {
         let mut c = Settings::default();
