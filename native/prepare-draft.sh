@@ -40,6 +40,13 @@ cat > "$out/RELEASE-NOTES.md" <<NOTES
 
 Кнопка EN або УКР у верхній панелі змінює мову інтерфейсу. У «Як почати» натисніть «Надати доступ» і підтвердьте запит у macOS. Якщо Golos немає у списку, натисніть «Показати у Finder» та перетягніть програму до списку. Виберіть підключення. Для Gemini Helium Low окремо встановіть [Google Antigravity CLI](https://antigravity.google/docs/install/?tab=cli), запустіть \`agy\` і увійдіть. Обліковий запис повинен мати доступ до моделі, а CLI підтримувати аудіо. Хмарне диктування передає звук сервісу. Для локальної роботи потрібен Whisper з моделлю.
 
+### Перші команди
+
+1. Для команд потрібні whisper-cli і багатомовна модель ggml-base.bin на Mac. У «Навичках» увімкніть команди, виберіть українську й збережіть. Натисніть fn + пробіл, продиктуйте фразу, зачекайте секунду й окремо скажіть «Голос, готово».
+2. Дозвольте заміну виділеного в «Навичках». Виділіть абзац, натисніть fn + пробіл і скажіть «Голос, коротше». Виділений текст отримає Helium.
+3. Виберіть «Показати кнопку» та за шість секунд наведіть курсор на кнопку іншої програми. Перевірте назву й збережіть. Щоб повторити дію, у тій самій програмі натисніть fn + пробіл, скажіть «Голос, виконай» і підтвердьте в меню Golos за 15 секунд.
+4. «Голосовий запуск» вмикає локальне розпізнавання на п’ять хвилин. Виберіть поле, скажіть «Голос, слухай» і зачекайте появи крил. Після цього звук диктування обробляє вибраний сервіс. Esc вимикає очікування.
+
 ## English
 
 This is a test build for Apple silicon. Download \`$dmg\` and \`SHA256SUMS.txt\` from the same release. Run \`shasum -a 256 -c SHA256SUMS.txt\` in their folder. Continue only if the result is OK and you trust the source.
@@ -47,6 +54,13 @@ This is a test build for Apple silicon. Download \`$dmg\` and \`SHA256SUMS.txt\`
 Quit the previous Golos and drag the app to Applications. This build lacks a Developer ID signature and notarization. Gatekeeper may block it. Keep protections on and check [Apple’s guidance](https://support.apple.com/en-us/102445).
 
 Select EN in the top bar to switch to English. In Get started, select Allow access and approve the macOS prompt. If Golos is missing, select Show in Finder and drag the app into the list. Choose a provider. For Gemini Helium Low, install [Google Antigravity CLI](https://antigravity.google/docs/install/?tab=cli) separately, run \`agy\` and sign in. Your account needs model access and the CLI must support audio. Cloud dictation sends audio to the provider. Local use requires Whisper and a model.
+
+### First commands
+
+1. Install whisper-cli and the multilingual ggml-base.bin model locally. Enable commands in Skills, select English and save. Press fn + space, dictate, pause for a second and say “Golos, done” on its own.
+2. Allow selection editing in Skills. Select a paragraph, press fn + space and say “Golos, shorter”. Helium receives the selection.
+3. Choose Show a button and hover over another app’s button within six seconds. Check its name and save. In that app, press fn + space, say “Golos, run action” and confirm in the Golos menu within 15 seconds.
+4. Voice start enables local listening for five minutes. Focus a text field, say “Golos, listen” and wait for the wings. Dictation then uses your chosen provider. Esc stops listening.
 
 ## Licensing
 
