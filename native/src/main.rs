@@ -72,6 +72,10 @@ fn main() {
             app::start(s, true);
             return;
         }
+        if name == "--bench-trigger" || name == "--bench-timer" {
+            app::benchmark(name == "--bench-timer");
+            return;
+        }
         if name == "--smoke" {
             app::start(State::default(), true);
             return;

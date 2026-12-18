@@ -7,8 +7,10 @@ use std::{
         Arc, Mutex,
     },
 };
+use std::{sync::OnceLock, time::Instant};
 // CPAL streams on macOS are !Send. Open and close on the same worker.
 pub struct Mic {
+    pub first: Arc<OnceLock<u64>>,
     stop: std::sync::mpsc::Sender<()>,
     worker: std::thread::JoinHandle<Result<Vec<u8>>>,
     pub peak: Arc<AtomicU32>,
@@ -29,32 +31,33 @@ impl Mic {
         });
         Self {
             worker,
+            first: Arc::new(OnceLock::new()),
             stop,
             peak: Arc::new(AtomicU32::new(0.06f32.to_bits())),
         }
     }
 
-    pub fn start() -> Result<Self> {
+    pub fn start(down: Instant) -> Self {
         let (stop, rx) = std::sync::mpsc::channel();
-        let (init, ready) = std::sync::mpsc::channel();
+        let first = Arc::new(OnceLock::new());
+        let peak = Arc::new(AtomicU32::new(0));
+        let stamp = first.clone();
+        let level = peak.clone();
         let worker = std::thread::spawn(move || {
-            let capture = match Capture::start() {
-                Ok(c) => c,
-                Err(e) => {
-                    let _ = init.send(Err(e.clone()));
-                    return Err(e);
-                }
-            };
-            init.send(Ok(capture.peak.clone()))
-                .map_err(|_| "Скасовано")?;
+            let capture = Capture::start(down, stamp, level)?;
             rx.recv_timeout(std::time::Duration::from_secs(305))
                 .map_err(|_| "Скасовано")?;
             capture.finish()
         });
-        let peak = ready
-            .recv_timeout(std::time::Duration::from_secs(2))
-            .map_err(|_| "Мікрофон ще не готовий")??;
-        Ok(Self { worker, stop, peak })
+        Self {
+            stop,
+            worker,
+            first,
+            peak,
+        }
+    }
+    pub fn failed(&self) -> bool {
+        self.worker.is_finished()
     }
     pub fn finish(self) -> Result<Vec<u8>> {
         let _ = self.stop.send(());
@@ -65,11 +68,10 @@ struct Capture {
     stream: cpal::Stream,
     data: Arc<Mutex<Vec<f32>>>,
     rate: u32,
-    pub peak: Arc<AtomicU32>,
     pub broken: Arc<AtomicBool>,
 }
 impl Capture {
-    fn start() -> Result<Self> {
+    fn start(down: Instant, first: Arc<OnceLock<u64>>, level: Arc<AtomicU32>) -> Result<Self> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("Мікрофон недоступний")?;
@@ -79,13 +81,16 @@ impl Capture {
         let channels = usize::from(config.channels());
         let rate = config.sample_rate().0;
         let data = Arc::new(Mutex::new(Vec::new()));
-        let peak = Arc::new(AtomicU32::new(0));
+
         let broken = Arc::new(AtomicBool::new(false));
-        let (samples, level, bad) = (data.clone(), peak.clone(), broken.clone());
+        let (samples, bad) = (data.clone(), broken.clone());
         let stream = device
             .build_input_stream(
                 &config.into(),
                 move |buf: &[f32], _| {
+                    if !buf.is_empty() && first.get().is_none() {
+                        let _ = first.set(down.elapsed().as_micros() as u64);
+                    }
                     let mut power = 0.;
                     if let Ok(mut v) = samples.lock() {
                         for frame in buf.chunks_exact(channels) {
@@ -113,7 +118,6 @@ impl Capture {
             stream,
             data,
             rate,
-            peak,
             broken,
         })
     }

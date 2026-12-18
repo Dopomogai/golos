@@ -19,10 +19,11 @@ use std::{
     time::Instant,
 };
 pub enum Action {
-    Press,
+    Press(Instant),
     Release,
     Abort,
     Toggle,
+    Handsfree(Instant),
     Wake,
     Web(Value),
     Menu(isize),
@@ -31,7 +32,7 @@ enum Work {
     Warm(Session),
     Adopt(Box<Link>),
     Reset,
-    Run(Box<Job>, Row),
+    Run(Box<Job>, Box<Row>),
     Models,
 }
 enum Event {
@@ -40,11 +41,46 @@ enum Event {
     Models(Result<Vec<String>>),
 }
 thread_local! {
+ static BENCH:RefCell<Option<Vec<u128>>>=const{RefCell::new(None)};
+ static IMMEDIATE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
  static ACTIONS:RefCell<VecDeque<Action>>=const{RefCell::new(VecDeque::new())};
  static APP:RefCell<Option<App>>=const{RefCell::new(None)};
 }
 pub fn enqueue(a: Action) {
-    ACTIONS.with_borrow_mut(|q| q.push_back(a))
+    let key = matches!(
+        a,
+        Action::Press(_) | Action::Release | Action::Toggle | Action::Abort | Action::Handsfree(_)
+    );
+    ACTIONS.with_borrow_mut(|q| q.push_back(a));
+    if key && IMMEDIATE.get() {
+        ui::wake_input()
+    }
+}
+pub fn benchmarking() -> bool {
+    BENCH.with_borrow(|b| b.is_some())
+}
+pub fn benchmark(timer: bool) {
+    BENCH.with_borrow_mut(|b| *b = Some(vec![]));
+    IMMEDIATE.set(!timer);
+    start(State::default(), true)
+}
+fn measure(us: u128) {
+    BENCH.with_borrow_mut(|b| {
+        let Some(v) = b else { return };
+        v.push(us);
+        if v.len() == 110 {
+            let a = &mut v[10..];
+            a.sort_unstable();
+            println!(
+                "callback to handler, immediate={}, n=100 p50={} us p95={} us max={} us",
+                IMMEDIATE.get(),
+                a[49],
+                a[94],
+                a[99]
+            );
+            std::process::exit(0)
+        }
+    })
 }
 fn worker(work: Receiver<Work>, send: Sender<Event>) {
     let mut link: Option<Link> = None;
@@ -89,7 +125,7 @@ fn worker(work: Receiver<Work>, send: Sender<Event>) {
                 if !job.config.continuous {
                     *slot = None;
                 }
-                if send.send(Event::Done(Box::new(row), session)).is_err() {
+                if send.send(Event::Done(row, session)).is_err() {
                     break;
                 }
             }
@@ -166,6 +202,8 @@ struct App {
     models: Vec<String>,
     ready: bool,
     practice: bool,
+    trigger_us: Option<u64>,
+    first_sample: Option<std::sync::Arc<std::sync::OnceLock<u64>>>,
     private_next: bool,
     private_model: Option<String>,
     rotation: Option<Receiver<Result<Link>>>,
@@ -177,9 +215,12 @@ pub fn start(state: State, smoke: bool) {
     let (send, events) = channel();
     let capture_tx = send.clone();
     thread::spawn(move || worker(rx, send));
+    if !benchmarking() {
+        IMMEDIATE.set(true)
+    }
     let ui = unsafe { Ui::init(smoke) };
     let probe = (smoke && state.ready).then(Probe::default);
-    mac::configure(&state.config.key);
+    mac::configure(&state.config.key, &state.config.handsfree);
     let tap = if smoke {
         std::ptr::null_mut()
     } else {
@@ -210,6 +251,8 @@ pub fn start(state: State, smoke: bool) {
             models: vec![],
             ready: false,
             practice: false,
+            trigger_us: None,
+            first_sample: None,
             private_next: false,
             private_model: None,
             rotation: None,
@@ -437,7 +480,9 @@ impl App {
                 self.ui.label("◉", "Golos")
             }
         }
-        if self.mic.is_some() && t.saturating_sub(self.started) >= 300000 {
+        if self.mic.as_ref().is_some_and(|m| m.failed())
+            || (self.mic.is_some() && t.saturating_sub(self.started) >= 300000)
+        {
             self.locked = false;
             self.release()
         }
@@ -553,6 +598,7 @@ impl App {
         if let Some(pair) = correction(&w.original, fragment) {
             if let Some(row) = self.state.rows.iter_mut().find(|r| r.id == w.id) {
                 row.edit = fragment.into();
+                row.edit_source = "field".into();
                 let session = row.session.clone();
                 self.state.observe(w.id, &session, pair);
                 self.last_active = now();
@@ -561,7 +607,12 @@ impl App {
             }
         }
     }
-    fn press(&mut self) -> Result<()> {
+    fn press(&mut self, down: Instant) -> Result<()> {
+        let us = down.elapsed().as_micros();
+        if benchmarking() {
+            measure(us);
+            return Ok(());
+        }
         if self.locked {
             self.locked = false;
             self.release();
@@ -570,6 +621,7 @@ impl App {
         if self.busy || self.mic.is_some() {
             return Ok(());
         }
+        self.trigger_us = Some(us as u64);
         self.watch = None;
         self.last_active = now();
         self.cancelled = false;
@@ -595,7 +647,7 @@ impl App {
         let mic = if self.probe.is_some() {
             Mic::fixture()
         } else {
-            Mic::start()?
+            Mic::start(down)
         };
         if !self.private_next && self.state.config.provider == "helium" {
             let _ = self.work.send(Work::Warm(self.state.session.clone()));
@@ -608,6 +660,7 @@ impl App {
             }
         }
         self.started = now();
+        self.first_sample = Some(mic.first.clone());
         self.mic = Some(mic);
         self.target = Some(target);
         self.phase = 1;
@@ -653,12 +706,14 @@ impl App {
                 return;
             }
         };
-        let target = self.target.as_ref().unwrap();
+        let target = self.target.as_mut().unwrap();
         let c = &self.state.config;
         let mut row = Row {
             id: now(),
             app: target.name.clone(),
             status: "voice".into(),
+            trigger_us: self.trigger_us,
+            first_us: self.first_sample.take().and_then(|s| s.get().copied()),
             ..Default::default()
         };
         if self.private_model.is_some() {
@@ -673,6 +728,7 @@ impl App {
             && !matches!(c.provider.as_str(), "local" | "deepgram")
             && target.matches()
         {
+            target.load_title();
             ctx = target.hints();
             if c.screen && c.provider == "helium" && ctx["visible"].as_str() == Some("") {
                 image = target.image()
@@ -720,7 +776,11 @@ impl App {
             image,
             wav,
         };
-        if self.work.send(Work::Run(Box::new(job), row)).is_err() {
+        if self
+            .work
+            .send(Work::Run(Box::new(job), Box::new(row)))
+            .is_err()
+        {
             self.busy = false;
             self.show("Перезапустіть Golos", true)
         }
@@ -728,7 +788,16 @@ impl App {
     }
     fn handle(&mut self, a: Action) -> Result<()> {
         match a {
-            Action::Press => self.press()?,
+            Action::Press(down) => self.press(down)?,
+            Action::Handsfree(down) => {
+                if self.mic.is_some() {
+                    self.locked = false;
+                    self.release()
+                } else if !self.busy {
+                    self.press(down)?;
+                    self.handle(Action::Toggle)?
+                }
+            }
             Action::Release => self.release(),
             Action::Toggle => {
                 if self.mic.is_some() {
@@ -825,7 +894,7 @@ impl App {
             .iter()
             .rev()
             .take(40)
-            .map(|r| json!({"provider":r.provider,"ms":r.ms,"status":r.status,"audio":r.audio}))
+            .map(|r| json!({"provider":r.provider,"ms":r.ms,"trigger_us":r.trigger_us,"first_us":r.first_us,"status":r.status,"audio":r.audio}))
             .collect::<Vec<_>>();
         save(
             &p,
@@ -861,6 +930,9 @@ impl App {
             if !self.state.ready || self.probe.is_some() {
                 self.ui.open("setup")
             }
+            return Ok(());
+        }
+        if benchmarking() {
             return Ok(());
         }
         if let Some(probe) = self.probe.as_mut() {
@@ -925,7 +997,7 @@ impl App {
                     {
                         self.reset("reset", false);
                     }
-                    mac::configure(&config.key);
+                    mac::configure(&config.key, &config.handsfree);
                     self.state.config = config;
                 }
                 self.state.ready = true;
@@ -960,6 +1032,7 @@ impl App {
                         .filter(|s| s.len() <= 100000 && !s.is_empty())
                         .ok_or("Порожня правка")?;
                     r.edit = s.into();
+                    r.edit_source = "thread".into();
                     let pair = correction(&r.text, s);
                     let sid = r.session.clone();
                     if let Some(p) = pair {
@@ -1136,11 +1209,11 @@ fn live_idle_memory() {
         };
         tx.send(Work::Run(
             Box::new(job),
-            Row {
+            Box::new(Row {
                 provider: "helium".into(),
                 status: "voice".into(),
                 ..Default::default()
-            },
+            }),
         ))
         .unwrap();
         let Event::Done(row, session) = events.recv_timeout(Duration::from_secs(85)).unwrap()

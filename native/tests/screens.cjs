@@ -18,6 +18,7 @@ const fixture = {
   session: { id: "demo-013", used: 1106, size: 1048576, turns: 1 },
   config: {
     key: "fn",
+    handsfree: "",
     provider: "helium",
     mode: "clean",
     language: "auto",
@@ -41,7 +42,9 @@ const fixture = {
     turns: 12,
     model: "",
   },
-  suggestions: [{ pair: ["Тауер сіт", "Tower seat"], examples: [1, 2] }],
+  suggestions: [
+    { pair: ["Тауер сіт", "Tower seat"], examples: [1, 1797588120000] },
+  ],
   rows: [turns[0], turns.at(-3), null, turns.at(-1)].map((r, i) =>
     r
       ? {
@@ -51,7 +54,9 @@ const fixture = {
           mode: i === 3 ? "ai" : "clean",
           id: 1797588000000 + i * 120000,
           ms: r.seconds * 1000,
-          text: r.result,
+          text: i === 1 ? "Що там із тауерсіт?" : r.result,
+          edit: i === 1 ? r.result : "",
+          edit_source: i === 1 ? "thread" : "",
           session: i === 3 ? "demo-013" : "demo-012",
         }
       : { status: "compact" },
@@ -140,6 +145,19 @@ const fixture = {
       "helium",
     ])
       await p.locator('[data-id="' + id + '"]').click();
+    await click("settings");
+    await p.selectOption("#key", "ca:k");
+    await p.selectOption("#handsfree", "ca:k");
+    await click("save");
+    assert.ok(await p.locator("dialog[open]").count());
+    await click("cancel");
+    await p.selectOption("#handsfree", "f13");
+    await click("save");
+    const saved = (await p.evaluate(() => events.at(-1))).config;
+    assert.equal(saved.key, "ca:k");
+    assert.equal(saved.handsfree, "f13");
+    await click("dictionary");
+    assert.ok(await p.getByText(/Виправлено в треді/).count());
     assert.deepEqual(errors, []);
     console.log(
       "6 screens x 2 viewports, 6 providers, edit, approve and save OK",
@@ -158,7 +176,7 @@ const fixture = {
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs
-      .readFileSync("../assets/golos.iconset/icon_1024x1024.png")
+      .readFileSync("../dist/preview/icon-1024.png")
       .toString("base64");
     await p.evaluate(
       (icon) =>

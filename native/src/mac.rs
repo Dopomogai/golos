@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{
     ffi::c_void,
     ptr::null_mut,
-    sync::atomic::{AtomicBool, AtomicU16, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 type Ptr = *mut c_void;
 type Id = *mut AnyObject;
@@ -175,18 +175,21 @@ impl Target {
         if f.as_ref().is_some_and(secure) {
             return Err("Захищене поле".into());
         }
-        let title = unsafe {
-            f.as_ref()
-                .and_then(|x| attr(x.0, "AXWindow"))
-                .map(|w| text(w.0, "AXTitle"))
-                .unwrap_or_default()
-        };
         Ok(Self {
             pid,
             name,
             field: f,
-            title,
+            title: String::new(),
         })
+    }
+    pub fn load_title(&mut self) {
+        self.title = unsafe {
+            self.field
+                .as_ref()
+                .and_then(|x| attr(x.0, "AXWindow"))
+                .map(|w| text(w.0, "AXTitle"))
+                .unwrap_or_default()
+        };
     }
     pub fn matches(&self) -> bool {
         unsafe {
@@ -372,24 +375,72 @@ unsafe fn scan(
         )
     }
 }
-static HOLD: AtomicU16 = AtomicU16::new(63);
+// Low 16 bits hold a physical keycode. Upper bits are the required modifiers.
+static HOLD: AtomicU32 = AtomicU32::new(63);
+static LOCK_KEY: AtomicU32 = AtomicU32::new(u32::MAX);
 static DOWN: AtomicBool = AtomicBool::new(false);
+static LOCK_DOWN: AtomicBool = AtomicBool::new(false);
 static SPACE: AtomicBool = AtomicBool::new(false);
-pub fn reset() {
-    DOWN.store(false, Ordering::Relaxed);
-    SPACE.store(false, Ordering::Relaxed)
+const MODS: u32 = 0x1e0000;
+fn binding(key: &str) -> Option<u32> {
+    match key {
+        "fn" => Some(63),
+        "option" => Some(61),
+        "control" => Some(62),
+        "command" => Some(54),
+        "f5" => Some(96),
+        "f13" => Some(105),
+        "f14" => Some(107),
+        "f15" => Some(113),
+        _ => {
+            let (prefix, letter) = key.split_once(':')?;
+            let mods = match prefix {
+                "ca" => 0xc0000,
+                "cs" => 0x60000,
+                _ => return None,
+            };
+            let [c] = letter.as_bytes() else { return None };
+            if !c.is_ascii_lowercase() {
+                return None;
+            }
+            let code = [
+                0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13,
+                7, 16, 6,
+            ][(c - b'a') as usize];
+            Some(mods | code)
+        }
+    }
 }
-pub fn configure(key: &str) {
-    HOLD.store(
-        match key {
-            "option" => 61,
-            "command" => 54,
-            "f5" => 96,
-            _ => 63,
-        },
-        Ordering::Relaxed,
-    );
+fn modifier(code: u32) -> bool {
+    matches!(code, 61 | 62 | 54 | 63)
+}
+pub fn valid_keys(key: &str, lock: &str) -> bool {
+    binding(key).is_some()
+        && (lock.is_empty() || lock != key && binding(lock).is_some_and(|c| !modifier(c)))
+}
+pub fn reset() {
+    for f in [&DOWN, &SPACE, &LOCK_DOWN] {
+        f.store(false, Ordering::Relaxed)
+    }
+}
+pub fn configure(key: &str, lock: &str) {
+    HOLD.store(binding(key).unwrap_or(63), Ordering::Relaxed);
+    LOCK_KEY.store(binding(lock).unwrap_or(u32::MAX), Ordering::Relaxed);
     reset()
+}
+// Swallow the matching release even if a modifier was lifted first. Never
+// swallow plain typing, unrelated shortcuts or autorepeats from another chord.
+fn edge(key: u32, flags: u32, kind: u32, binding: u32, held: &AtomicBool) -> Option<bool> {
+    if binding == u32::MAX || key != binding & 0xffff {
+        return None;
+    }
+    if kind == 11 && held.swap(false, Ordering::Relaxed) {
+        return Some(false);
+    }
+    if kind == 10 && ((flags & MODS) == (binding & MODS) || held.load(Ordering::Relaxed)) {
+        return Some(true);
+    }
+    None
 }
 extern "C" fn keyboard(_: Ptr, kind: u32, event: Ptr, _: Ptr) -> Ptr {
     unsafe {
@@ -402,26 +453,43 @@ extern "C" fn keyboard(_: Ptr, kind: u32, event: Ptr, _: Ptr) -> Ptr {
         if event.is_null() {
             return event;
         }
-        let key = CGEventGetIntegerValueField(event, 9) as u16;
+        let at = std::time::Instant::now();
+        let key = CGEventGetIntegerValueField(event, 9) as u32;
         let hold = HOLD.load(Ordering::Relaxed);
-        if key == hold {
-            let flags = CGEventGetFlags(event);
-            let pressed = match hold {
-                61 => flags & 0x40 != 0,
-                54 => flags & 0x10 != 0,
-                96 => kind == 10,
-                _ => flags & (1 << 23) != 0,
+        let flags = CGEventGetFlags(event) as u32;
+        if modifier(hold) && key == hold {
+            let mask = match hold {
+                61 => 0x40,
+                62 => 0x2000,
+                54 => 0x10,
+                _ => 1 << 23,
             };
+            let pressed = flags & mask != 0;
             if pressed != DOWN.swap(pressed, Ordering::Relaxed) {
                 enqueue(if pressed {
-                    Action::Press
+                    Action::Press(at)
                 } else {
                     Action::Release
                 })
             }
-            if hold == 96 {
-                return null_mut();
+        } else if let Some(pressed) = edge(key, flags, kind, hold, &DOWN) {
+            if !pressed {
+                enqueue(Action::Release)
+            } else if !DOWN.swap(true, Ordering::Relaxed) {
+                enqueue(Action::Press(at))
             }
+            return null_mut();
+        } else if let Some(pressed) = edge(
+            key,
+            flags,
+            kind,
+            LOCK_KEY.load(Ordering::Relaxed),
+            &LOCK_DOWN,
+        ) {
+            if pressed && !LOCK_DOWN.swap(true, Ordering::Relaxed) {
+                enqueue(Action::Handsfree(at))
+            }
+            return null_mut();
         } else if key == 49 && (DOWN.load(Ordering::Relaxed) || SPACE.load(Ordering::Relaxed)) {
             if kind == 10 && !SPACE.swap(true, Ordering::Relaxed) {
                 enqueue(Action::Toggle)
@@ -620,9 +688,9 @@ fn hotkey_dispatch_without_global_events() {
         CGEventSetFlags(e.0, flags);
         keyboard(null_mut(), kind, e.0, null_mut()).is_null()
     };
-    configure("fn");
+    configure("fn", "");
     assert!(!key(63, 12, 1 << 23));
-    assert!(matches!(take_test_event(), Some(Action::Press)));
+    assert!(matches!(take_test_event(), Some(Action::Press(_))));
     key(63, 12, 1 << 23);
     assert!(take_test_event().is_none());
     assert!(key(49, 10, 1 << 23));
@@ -632,13 +700,35 @@ fn hotkey_dispatch_without_global_events() {
     assert!(key(49, 11, 0));
     assert!(!key(53, 10, 0));
     assert!(matches!(take_test_event(), Some(Action::Abort)));
-    for (name, code, mask) in [("option", 61, 64), ("command", 54, 16), ("f5", 96, 0)] {
-        configure(name);
+    for (name, code, mask) in [
+        ("control", 62, 0x2000),
+        ("option", 61, 64),
+        ("command", 54, 16),
+        ("f5", 96, 0),
+    ] {
+        configure(name, "");
         assert_eq!(key(code, if mask == 0 { 10 } else { 12 }, mask), mask == 0);
-        assert!(matches!(take_test_event(), Some(Action::Press)));
+        assert!(matches!(take_test_event(), Some(Action::Press(_))));
         key(code, if mask == 0 { 11 } else { 12 }, 0);
         assert!(matches!(take_test_event(), Some(Action::Release)));
     }
+    configure("ca:k", "cs:k");
+    assert!(!key(40, 10, 0));
+    assert!(!key(40, 11, 0));
+    assert!(key(40, 10, 0xc0000));
+    assert!(key(40, 10, 0xc0000));
+    assert!(key(40, 11, 0));
+    assert!(matches!(take_test_event(), Some(Action::Press(_))));
+    assert!(matches!(take_test_event(), Some(Action::Release)));
+    assert!(key(40, 10, 0x60000));
+    assert!(key(40, 10, 0x60000));
+    assert!(key(40, 11, 0));
+    assert!(matches!(take_test_event(), Some(Action::Handsfree(_))));
+    assert!(take_test_event().is_none());
+    assert!(!valid_keys("ca:k", "ca:k"));
+    assert!(!valid_keys("aaa", ""));
+    assert!(!valid_keys("fn", "control"));
+    configure("fn", "");
 }
 
 /// Feed only this process's callback. No tap installation and no CGEventPost.

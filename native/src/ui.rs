@@ -18,7 +18,7 @@ extern "C" {}
 extern "C" {}
 #[link(name = "AVFoundation", kind = "framework")]
 extern "C" {}
-const HTML: &str = include_str!("../ui/index.html");
+const HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/index.html"));
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
@@ -36,6 +36,18 @@ unsafe fn window(cls: &AnyClass, frame: NSRect, style: usize) -> Id {
     let w = Retained::into_raw(w);
     let _: () = msg_send![w,setReleasedWhenClosed:false];
     w
+}
+pub fn wake_input() {
+    // Queue work outside CGEventTap's callback. The timer remains a fallback.
+    unsafe {
+        let loop_: Id = msg_send![class!(NSRunLoop), mainRunLoop];
+        let cb = block2::RcBlock::new(crate::app::tick);
+        let _: () = msg_send![loop_,performBlock:&*cb];
+    }
+}
+extern "C-unwind" fn pulse(_: &AnyObject, _: Sel, _: Id) {
+    crate::mac::fixture_fn(true);
+    crate::mac::fixture_fn(false);
 }
 extern "C-unwind" fn tick(_: &AnyObject, _: Sel, _: Id) {
     crate::app::tick()
@@ -157,6 +169,30 @@ extern "C-unwind" fn draw(_: &AnyObject, _: Sel, _: NSRect) {
         }
     })
 }
+// A monochrome companion to the 16 rays in the application icon.
+// AppKit tints template images on both light and dark menu bars.
+unsafe fn menu_mark() -> Retained<AnyObject> {
+    let alloc: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+    let img: Retained<AnyObject> = msg_send![alloc,initWithSize:NSSize::new(19.,19.)];
+    let _: () = msg_send![&*img, lockFocus];
+    let ink: Id = msg_send![class!(NSColor), blackColor];
+    let _: () = msg_send![ink, set];
+    let center: Id = msg_send![class!(NSBezierPath),bezierPathWithOvalInRect:rect(6.8,6.8,5.4,5.4)];
+    let _: () = msg_send![center, fill];
+    let rays: Id = msg_send![class!(NSBezierPath), bezierPath];
+    let _: () = msg_send![rays,setLineWidth:1.45f64];
+    let _: () = msg_send![rays,setLineCapStyle:1isize];
+    for i in 0..16 {
+        let (y, x) = (std::f64::consts::TAU * i as f64 / 16.).sin_cos();
+        let point = |r: f64| NSPoint::new(9.5 + x * r, 9.5 + y * r);
+        let _: () = msg_send![rays,moveToPoint:point(4.8)];
+        let _: () = msg_send![rays,lineToPoint:point(if i%2==0 {8.} else {6.3})];
+    }
+    let _: () = msg_send![rays, stroke];
+    let _: () = msg_send![&*img, unlockFocus];
+    let _: () = msg_send![&*img,setTemplate:true];
+    img
+}
 pub struct Ui {
     app: Id,
     win: Id,
@@ -164,6 +200,7 @@ pub struct Ui {
     panel: Id,
     view: Id,
     button: Id,
+    mark: Retained<AnyObject>,
     phase: u8,
     start: u64,
     gap: f64,
@@ -175,6 +212,7 @@ impl Ui {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
         let _: bool = msg_send![app,setActivationPolicy:1isize];
         let mut cl = ClassBuilder::new(c"GolosEvents", class!(NSObject)).unwrap();
+        cl.add_method(sel!(pulse:), pulse as extern "C-unwind" fn(_, _, _));
         cl.add_method(sel!(tick:), tick as extern "C-unwind" fn(_, _, _));
         cl.add_method(sel!(menu:), menu as extern "C-unwind" fn(_, _, _));
         cl.add_method(sel!(wake:), wake as extern "C-unwind" fn(_, _, _));
@@ -267,6 +305,9 @@ impl Ui {
             }
         }
         let _: Id = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.025f64, target:delegate, selector:sel!(tick:), userInfo:null_mut::<AnyObject>(), repeats:true];
+        if smoke && crate::app::benchmarking() {
+            let _: Id = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.011f64,target:delegate,selector:sel!(pulse:),userInfo:null_mut::<AnyObject>(),repeats:true];
+        }
         let _: () = msg_send![app, finishLaunching];
         let mut ui = Self {
             app,
@@ -275,13 +316,14 @@ impl Ui {
             panel,
             view,
             button,
+            mark: menu_mark(),
             phase: 0,
             start: 0,
             gap: 0.,
             smoke,
             reduced: false,
         };
-        ui.label("◉", "Golos · утримуйте fn");
+        ui.label("◉", "Golos · налаштування диктування");
         ui
     }
     pub fn label(&mut self, title: &str, tip: &str) {
@@ -289,7 +331,13 @@ impl Ui {
             return;
         }
         unsafe {
-            let _: () = msg_send![self.button,setTitle:&*string(title)];
+            let image: Id = if title.starts_with('◉') {
+                Retained::as_ptr(&self.mark).cast_mut()
+            } else {
+                null_mut()
+            };
+            let _: () = msg_send![self.button,setImage:image];
+            let _: () = msg_send![self.button,setTitle:&*string(title.trim_start_matches('◉'))];
             let _: () = msg_send![self.button,setToolTip:&*string(tip)];
         }
     }

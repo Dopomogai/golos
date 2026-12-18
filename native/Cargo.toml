@@ -1,6 +1,6 @@
 [package]
 name = "golos"
-version = "0.4.0-alpha.1"
+version = "0.4.0-alpha.2"
 edition = "2021"
 publish = false
 
@@ -20,3 +20,6 @@ tempfile = "3"
 [profile.release]
 strip = true
 lto = "thin"
+
+[build-dependencies]
+base64 = "0.22"

@@ -45,6 +45,7 @@ pub struct Config {
     pub provider: String,
     pub model: String,
     pub key: String,
+    pub handsfree: String,
     pub mode: String,
     pub skills: Vec<String>,
     pub terms: Vec<String>,
@@ -69,6 +70,7 @@ impl Default for Config {
             provider: "helium".into(),
             model: "".into(),
             key: "fn".into(),
+            handsfree: String::new(),
             mode: "clean".into(),
             skills: vec![],
             terms: vec!["Golos".into(), "Codex".into()],
@@ -100,7 +102,7 @@ impl Config {
             "deepgram",
         ]
         .contains(&self.provider.as_str())
-            || !["fn", "option", "command", "f5"].contains(&self.key.as_str())
+            || !crate::mac::valid_keys(&self.key, &self.handsfree)
             || !["clean", "exact", "ai", "list"].contains(&self.mode.as_str())
             || !["off", "suggest", "auto"].contains(&self.learn.as_str())
             || !(5..=3600).contains(&self.idle)
@@ -168,9 +170,12 @@ pub struct Row {
     pub text: String,
     pub status: String,
     pub ms: u64,
+    pub trigger_us: Option<u64>,
+    pub first_us: Option<u64>,
     pub session: String,
     pub audio: bool,
     pub edit: String,
+    pub edit_source: String,
     pub error: String,
     pub context: bool,
     pub screen: bool,

@@ -3,24 +3,59 @@
   <meta charset="utf-8" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"
   />
   <meta name="viewport" content="width=device-width,initial-scale=1" /><title>
     Golos
   </title>
   <style>
+    /* Dopomogai site v2, 02e615584. The packaged WebKit view embeds the same font files. */
+    @font-face {
+      font-family: Outfit;
+      src: url("fonts/outfit-latin-v1.woff2") format("woff2");
+      font-weight: 100 900;
+    }
+    @font-face {
+      font-family: Plex;
+      src: url("fonts/ibm-plex-sans-latin-v1.woff2") format("woff2");
+      font-weight: 100 700;
+    }
+    @font-face {
+      font-family: Plex;
+      src: url("fonts/ibm-plex-sans-cyrillic-v1.woff2") format("woff2");
+      font-weight: 100 700;
+      unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+    }
+    @font-face {
+      font-family: PlexMono;
+      src: url("fonts/ibm-plex-mono-400-latin-v1.woff2") format("woff2");
+    }
+    :root {
+      --ink: #1c2e26;
+      --soft: #5a6b63;
+      --accent: #0f766e;
+      --paper: #f6f8f6;
+      --line: rgba(28, 46, 38, 0.13);
+      --cta: #2563eb;
+      --band: #0f172a;
+    }
+
     * {
       box-sizing: border-box;
     }
     body {
       margin: 0;
-      color: #182942;
-      background: #fbfcfe;
+      color: var(--ink);
+      background: var(--paper);
       font:
-        14px/1.5 -apple-system,
-        BlinkMacSystemFont,
-        "Helvetica Neue",
+        14px/1.48 Plex,
+        -apple-system,
         sans-serif;
+      background-image: radial-gradient(
+        rgba(28, 46, 38, 0.07) 1px,
+        transparent 1.3px
+      );
+      background-size: 18px 18px;
       display: grid;
       grid-template-columns: 203px 1fr;
       height: 100vh;
@@ -34,7 +69,7 @@
       color: inherit;
     }
     button {
-      border: 1px solid #d8e0ed;
+      border: 1px solid var(--line);
       border-radius: 9px;
       background: #fff;
       padding: 7px 13px;
@@ -57,15 +92,15 @@
       outline-offset: 1px;
     }
     .main {
-      background: #2256ce;
+      background: var(--cta);
       color: #fff;
-      border-color: #2256ce;
+      border-color: var(--cta);
     }
     .main:hover {
-      background: #173e9b;
+      background: #1d4ed8;
     }
     .ghost {
-      color: #315cc0;
+      color: #1d4ed8;
       background: transparent;
       border-color: transparent;
       padding: 5px 7px;
@@ -76,15 +111,15 @@
     small,
     .muted,
     .hint {
-      color: #607089;
+      color: var(--soft);
       font-size: 12px;
     }
     .hint {
       margin: 8px 0 0;
     }
     aside {
-      background: #edf2f9;
-      border-right: 1px solid #dde5ee;
+      background: #fff;
+      border-right: 1px solid var(--line);
       display: flex;
       flex-direction: column;
       padding: 25px 14px 17px;
@@ -97,20 +132,20 @@
       padding: 10px 13px;
       border-radius: 10px;
       background: none;
-      color: #465773;
+      color: #3c5148;
       display: flex;
       align-items: center;
       gap: 11px;
       font-size: 14px;
     }
     aside button.active {
-      background: white;
-      color: #1d51c9;
+      background: #e1f8f2;
+      color: var(--accent);
       box-shadow: 0 1px 4px #0b224015;
       font-weight: 650;
     }
     aside button:hover {
-      background: #ffffff88;
+      background: var(--paper);
     }
     svg {
       stroke: currentColor;
@@ -129,25 +164,29 @@
       font-weight: 740;
       margin: 0 12px 27px;
     }
-    .logo svg {
-      background: #2457ce;
-      border-radius: 11px;
-      padding: 6px;
-      color: #fff;
-      stroke-width: 2.2;
+    .logo {
+      font:
+        650 30px/1 Outfit,
+        sans-serif;
+      gap: 6px;
+      margin: 0 7px 25px;
+    }
+    .logo img {
+      width: 49px;
+      height: 49px;
     }
     .group {
       font-size: 10px;
       text-transform: uppercase;
       letter-spacing: 1.4px;
-      color: #667895;
+      color: var(--soft);
       font-weight: 650;
       margin: 14px 13px 5px;
     }
     .bottom {
       margin-top: auto;
       padding: 13px 11px 0;
-      border-top: 1px solid #dbe3ef;
+      border-top: 1px solid var(--line);
       font-size: 12px;
       line-height: 1.75;
     }
@@ -196,7 +235,7 @@
     }
     header p {
       margin-top: 4px;
-      color: #61718a;
+      color: var(--soft);
       font-size: 13px;
     }
     .row {
@@ -204,7 +243,7 @@
     }
     .line {
       padding: 12px 0;
-      border-top: 1px solid #edf0f5;
+      border-top: 1px solid var(--line);
       justify-content: space-between;
     }
     .line:first-child {
@@ -218,7 +257,7 @@
       flex: 1;
     }
     .card {
-      border: 1px solid #dee5ef;
+      border: 1px solid var(--line);
       background: #fff;
       border-radius: 15px;
       padding: 18px 20px;
@@ -239,8 +278,8 @@
       white-space: nowrap;
     }
     .ok {
-      background: #e4f7ef;
-      color: #14664b;
+      background: #d3f8df;
+      color: #067647;
     }
     .warn {
       background: #fff2d8;
@@ -274,7 +313,8 @@
       font-size: 13px;
     }
     .hero {
-      background: linear-gradient(120deg, #e0ebff, #f4f7ff 65%, #f1eeff);
+      background: var(--band);
+      color: white;
       border: 1px solid #d8e4fa;
       border-radius: 17px;
       position: relative;
@@ -289,7 +329,7 @@
     }
     .hero p {
       margin: 7px 0 2px;
-      color: #445977;
+      color: #cbd5e1;
     }
     .wings {
       display: flex;
@@ -304,7 +344,7 @@
     .camera {
       width: 134px;
       height: 33px;
-      background: #10213f;
+      background: #020617;
       border-radius: 0 0 13px 13px;
       display: flex;
       justify-content: center;
@@ -365,7 +405,7 @@
       font-size: 13px;
     }
     .entry details {
-      color: #61718a;
+      color: var(--soft);
       font-size: 12px;
       overflow-wrap: anywhere;
     }
@@ -383,7 +423,7 @@
     .notice {
       font-size: 13px;
       color: #2255bd;
-      background: #edf4ff;
+      background: #f0fdfa;
       border-radius: 10px;
       padding: 10px 13px;
       margin-bottom: 12px;
@@ -406,7 +446,7 @@
       border: 1px solid #d7dfec;
       border-radius: 8px;
       width: 100%;
-      background: #fbfcfe;
+      background: var(--paper);
       display: block;
       margin: 5px 0 12px;
       min-width: 0;
@@ -429,7 +469,7 @@
       padding: 0;
     }
     input[type="checkbox"]:checked {
-      background: #2256ce;
+      background: var(--cta);
     }
     input[type="checkbox"]:before {
       content: "";
@@ -451,7 +491,7 @@
       margin: 15px 0;
     }
     .option {
-      border: 1px solid #d6dfed;
+      border: 1px solid var(--line);
       border-radius: 12px;
       text-align: left;
       display: flex;
@@ -461,10 +501,10 @@
       font-size: 14px;
     }
     .option.on {
-      border-color: #2056d8;
-      background: #edf4ff;
-      color: #1649b5;
-      box-shadow: 0 0 0 1px #2056d8;
+      border-color: var(--accent);
+      background: #f0fdfa;
+      color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
     }
     .option small {
       font-weight: 400;
@@ -476,8 +516,8 @@
       border-radius: 9px;
       width: 28px;
       height: 28px;
-      background: #e8f0ff;
-      color: #1e51c3;
+      background: #ccfbf1;
+      color: var(--accent);
       font-weight: 700;
       flex: none;
     }
@@ -487,7 +527,7 @@
     .sub {
       font-weight: 500;
       margin: 18px 0 10px;
-      color: #596a85;
+      color: var(--soft);
     }
     .logo,
     .hero,
@@ -536,14 +576,148 @@
         gap: 2px;
       }
     }
+    h1 {
+      font-weight: 650;
+      font-size: 32px;
+      letter-spacing: -1.2px;
+    }
+    h2,
+    h3 {
+      font-weight: 600;
+    }
+    header {
+      margin-bottom: 17px;
+    }
+    .card {
+      border-radius: 12px;
+      box-shadow: 0 2px 3px #1c2e2604;
+    }
+    .hero {
+      border: none;
+      border-radius: 14px;
+      padding-top: 58px;
+      padding-bottom: 20px;
+    }
+    .hero kbd,
+    .shortcut kbd {
+      font:
+        500 16px PlexMono,
+        monospace;
+      color: #ccfbf1;
+      background: #ffffff0d;
+      border: 1px solid #ffffff45;
+      box-shadow: 0 2px 0 #ffffff36;
+    }
+    .hero h2 {
+      font-weight: 600;
+      font-size: 25px;
+    }
+    .shortcut {
+      padding: 17px 20px;
+      background: var(--band);
+      border: 0;
+      color: white;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .shortcut small {
+      color: #cbd5e1;
+    }
+    .shortcut kbd {
+      font-size: 19px;
+      padding: 6px 13px;
+      white-space: nowrap;
+    }
+    .shortcut h2 {
+      font-weight: 550;
+      margin: 0 0 3px;
+    }
+    .shortcut .hot {
+      color: #5eead4;
+      margin-bottom: 4px;
+    }
+    .bottom {
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .bottom b {
+      font-weight: 600;
+    }
+    .bottom .pill {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 9px;
+    }
+    .bottom button {
+      margin: 0;
+      padding: 4px 0;
+      color: var(--accent);
+      font-size: 12px;
+    }
+    .entry > p {
+      color: var(--ink);
+      font-size: 16px;
+    }
+    .card select,
+    .card textarea,
+    .card input:not([type="checkbox"]):not([type="range"]) {
+      background: #fcfdfc;
+      border: 1px solid #ccd6d1;
+      border-radius: 9px;
+      color: var(--ink);
+      font-weight: 450;
+    }
+    .card select {
+      cursor: pointer;
+    }
+    .card .row small,
+    details,
+    .hint {
+      color: var(--soft);
+    }
+    .source {
+      display: block;
+      color: var(--accent);
+      font-size: 12px;
+      margin-top: 3px;
+    }
+    .card .grid {
+      align-items: end;
+    }
+    .origin {
+      background: #e7f7f1;
+      color: var(--accent);
+      padding: 11px 14px;
+      border-radius: 10px;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+    .origin summary {
+      font-weight: 600;
+      color: inherit;
+    }
+    .origin p {
+      margin: 7px 0 0;
+      color: #364e46;
+    }
+    .foot:has([data-a="save"]) {
+      border-top: 1px solid var(--line);
+      background: var(--paper);
+    }
+    .foot:has([data-a="save"]) button {
+      padding: 8px 23px;
+    }
     .line .hint {
       font-weight: 400;
     }
     .foot:has([data-a="save"]) {
       position: sticky;
       bottom: 0;
-      background: #fbfcfe;
-      border-top: 1px solid #d9e2ef;
+      background: var(--paper);
+      border-top: 1px solid var(--line);
       padding: 9px 0 10px;
       margin: 0;
     }
@@ -559,11 +733,7 @@
     }
   </style>
   <aside>
-    <div class="logo">
-      <svg width="36" height="36" viewBox="0 0 24 24">
-        <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4" /></svg
-      >golos
-    </div>
+    <div class="logo"><img src="golos.svg" alt="" />golos</div>
     <nav id="nav"></nav>
     <div class="bottom" id="bottom"></div>
   </aside>
@@ -633,8 +803,51 @@
       fn: "fn",
       option: "Правий ⌥",
       command: "Правий ⌘",
+      control: "Правий ⌃",
       f5: "F5",
+      f13: "F13",
+      f14: "F14",
+      f15: "F15",
     };
+    const lockNames = {
+      "": "Клавіша + пробіл",
+      f5: "F5",
+      f13: "F13",
+      f14: "F14",
+      f15: "F15",
+    };
+    for (const [prefix, mods] of [
+      ["ca", "⌃ ⌥"],
+      ["cs", "⌃ ⇧"],
+    ]) {
+      for (const ch of "abcdefghijklmnopqrstuvwxyz") {
+        keyNames[prefix + ":" + ch] = lockNames[prefix + ":" + ch] =
+          mods + " " + ch.toUpperCase();
+      }
+    }
+    const keyPanel = () =>
+      '<div class="grid">' +
+      select("key", "Утримувати для запису", keyNames) +
+      select("handsfree", "Без утримання", lockNames) +
+      "</div>";
+    const elapsed = (us) =>
+      us == null
+        ? "Немає даних"
+        : (us / 1000).toLocaleString("uk", { maximumFractionDigits: 2 }) +
+          " мс";
+    const sourceName = (r) =>
+      ({ field: "Правка у полі", thread: "Виправлено в треді" })[
+        r?.edit_source
+      ] || "Джерело невідоме";
+    function evidence(s) {
+      const row = state.rows.find((r) => r.id === s.examples.at(-1));
+      return (
+        '<span class="source">' +
+        esc(sourceName(row)) +
+        (row?.app ? " · " + esc(row.app) : "") +
+        "</span>"
+      );
+    }
     let state,
       c,
       tab = "thread",
@@ -826,7 +1039,18 @@
               (r.screen ? "✓" : "—") +
               " · Сесія " +
               esc(r.session || "—") +
-              (r.edit ? "<p>Було · " + esc(r.text) + "</p>" : "") +
+              "<p>Реакція клавіші · " +
+              elapsed(r.trigger_us) +
+              "<br>До першого буфера мікрофона · " +
+              elapsed(r.first_us) +
+              "</p>" +
+              (r.edit
+                ? "<p>" +
+                  esc(sourceName(r)) +
+                  "<br>Було · " +
+                  esc(r.text) +
+                  "</p>"
+                : "") +
               "</details>",
             "entry",
           );
@@ -856,6 +1080,7 @@
       return (
         title("Як почати", "Налаштуйте диктування для свого Mac") +
         hero() +
+        card(keyPanel()) +
         card(
           [
             ["mic", "Мікрофон", "Записує звук, поки ви диктуєте."],
@@ -990,7 +1215,7 @@
           s.dismissed
             ? ""
             : line(
-                esc(s.pair.join(" → ")),
+                esc(s.pair.join(" → ")) + evidence(s),
                 s.applied
                   ? "Збережено"
                   : (priority >= 0 ? "Огляд дня · " : "") +
@@ -1015,7 +1240,7 @@
             suggest: "Пропонувати зміни",
             auto: "Автоматично після 3 правок у 2 сесіях",
           }) +
-            "<small>Спостерігати за змінами вставленої фрази до 3 хвилин. Потрібна локальна історія. Вміст поля не надсилається для аналізу правок.</small>",
+            '<details class="origin"><summary>Як Golos бачить правки?</summary><p>До трьох хвилин Golos локально звіряє текст у тому самому полі. Перемикання вікна або нове диктування припиняє перевірку. Потрібна локальна історія.</p><p>У журналі на Mac зберігаються результат, правка і програма. Для аналізу правок немає окремого запиту в хмару. Збережені пари отримує вибрана модель з підтримкою підказок. Контекст вікна і знімки налаштовуються окремо.</p></details>',
         ) +
         (suggestions ? card("<h2>Ваші виправлення</h2>" + suggestions) : "") +
         card(
@@ -1058,18 +1283,26 @@
       return (
         title("Налаштування", "Клавіші, контекст і приватність") +
         card(
-          '<div class="grid">' +
-            select("key", "Утримувати", keyNames) +
-            select("language", "Мова", {
-              auto: "Автоматично",
-              uk: "Українська",
-              en: "English",
-              pl: "Polski",
-              de: "Deutsch",
-              es: "Español",
-              fr: "Français",
-            }) +
-            '</div><p class="hint">Клавіша + пробіл фіксує запис. Повторне натискання зупиняє його.</p>' +
+          "<div><h2>Диктування</h2><small>Утримуйте клавішу й говоріть. Відпустіть для вставки.</small></div><kbd>" +
+            esc(keyNames[c.key]) +
+            "</kbd>",
+          "shortcut",
+        ) +
+        card(
+          keyPanel() +
+            '<p class="hint">⌃ Control　 ⌥ Option　 ⇧ Shift　 ·　 Літери за розкладкою US.</p><p class="hint">Клавіша + пробіл фіксує запис. Щоб завершити, натисніть клавішу ще раз. Esc скасовує вставку.</p>',
+        ) +
+        card(
+          select("language", "Мова", {
+            auto: "Автоматично",
+            uk: "Українська",
+            en: "English",
+            pl: "Polski",
+            de: "Deutsch",
+            es: "Español",
+            fr: "Français",
+          }) +
+            "<br>" +
             toggle(
               "corner",
               "Хвиля в кутку",
@@ -1150,13 +1383,15 @@
         )
         .join("");
       $("bottom").innerHTML =
-        "<b>" +
+        '<div class="pill"><b>' +
         esc(choices[state.config.provider][0]) +
-        "</b><br><small>" +
+        "</b></div><small>" +
         esc(modes[state.config.mode][0]) +
         " · " +
         esc(keyNames[state.config.key]) +
-        "</small><br><small>0.4 · Rust preview</small> " +
+        "</small>" +
+        btn("settings", "Змінити клавішу") +
+        "<small>0.4.0 · alpha 2</small> " +
         (demo ? '<span id="demo">DEMO</span>' : "");
       $("page").innerHTML =
         (state.busy || state.notice
@@ -1176,6 +1411,7 @@
     }
     function receive(data) {
       state = data;
+      state.config.handsfree ??= "";
       if (!dirty) {
         c = JSON.parse(JSON.stringify(data.config));
       }
@@ -1220,6 +1456,11 @@
       if (["turns", "idle", "sensitivity"].includes(k)) v = Number(v);
       c[k] = v;
       dirty = true;
+      if (["key", "handsfree"].includes(k)) {
+        state.notice =
+          c.key === c.handsfree ? "Оберіть різні клавіші для двох дій." : "";
+        render();
+      }
     });
     document.addEventListener("click", (e) => {
       let el = e.target.closest("button");
@@ -1251,6 +1492,14 @@
         return;
       }
       if (a === "save") {
+        if (c.key === c.handsfree) {
+          ask(
+            "Конфлікт клавіш",
+            "Оберіть різні клавіші для двох дій.",
+            () => {},
+          );
+          return;
+        }
         if (c.pairs.some((p) => p.length !== 2 || !p[0] || !p[1])) {
           ask("Перевірте заміни", "Формат рядка — було → стало", () => {});
           return;

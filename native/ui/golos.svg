@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <title>Golos</title>
+  <defs>
+    <linearGradient id="tile" x2=".3" y2="1"><stop stop-color="#283d67"/><stop offset=".42" stop-color="#111f3c"/><stop offset="1" stop-color="#070e20"/></linearGradient>
+    <linearGradient id="shine" x2=".2" y2="1"><stop stop-color="#c7edff" stop-opacity=".64"/><stop offset=".55" stop-color="#acc5ff" stop-opacity=".1"/><stop offset="1" stop-color="#4778bd" stop-opacity=".38"/></linearGradient>
+    <linearGradient id="beam"><stop stop-color="#39ead4"/><stop offset=".5" stop-color="#4ecff8"/><stop offset="1" stop-color="#669aff"/></linearGradient>
+    <radialGradient id="pearl" cx=".32" cy=".18" r=".9"><stop stop-color="white"/><stop offset=".63" stop-color="#e0f1ff"/><stop offset="1" stop-color="#94c4ff"/></radialGradient>
+    <radialGradient id="glow"><stop stop-color="#1ecdc9" stop-opacity=".47"/><stop offset="1" stop-color="#2e6cff" stop-opacity="0"/></radialGradient>
+    <path id="pair" d="M0 -232V-336 M88.8 -214.3L110.6 -267.2"/>
+  </defs>
+  <rect x="101" y="101" width="822" height="822" rx="190" fill="url(#tile)" stroke="url(#shine)" stroke-width="8"/>
+  <circle cx="512" cy="512" r="393" fill="url(#glow)"/>
+  <g transform="translate(512 512)">
+    <mask id="voice" maskUnits="userSpaceOnUse" x="-400" y="-400" width="800" height="800">
+      <g stroke="white" stroke-width="51" stroke-linecap="round">
+        <use href="#pair"/><use href="#pair" transform="rotate(45)"/><use href="#pair" transform="rotate(90)"/><use href="#pair" transform="rotate(135)"/>
+        <use href="#pair" transform="rotate(180)"/><use href="#pair" transform="rotate(225)"/><use href="#pair" transform="rotate(270)"/><use href="#pair" transform="rotate(315)"/>
+      </g>
+    </mask>
+    <rect x="-370" y="-370" width="740" height="740" fill="url(#beam)" mask="url(#voice)"/>
+    <circle r="165" fill="#0d1b38" stroke="#95c9ff" stroke-opacity=".42" stroke-width="10"/>
+    <circle r="122" fill="url(#pearl)"/>
+  </g>
+</svg>
