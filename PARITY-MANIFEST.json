@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 12",
+  "candidate": "Golos 0.4.0 alpha 13",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -59,8 +59,8 @@
       "target": "menu",
       "status": "partial",
       "implementation": "native/src/ui.rs",
-      "check": "--smoke, --check-update, preview_never_downgrades, installed app AX close and Launch Services reopen with one visible editor in the same process",
-      "gap": "Stable release check on request. Installation is manual."
+      "check": "--smoke, --check-update, preview_never_downgrades, daily_stable_only, installed app AX close and Launch Services reopen with one visible editor in the same process",
+      "gap": "Daily and manual stable release checks. Installation is manual."
     },
     {
       "source": "dictate/settings.py",
@@ -88,7 +88,7 @@
       "target": "skills",
       "status": "partial",
       "implementation": "native/src/state.rs",
-      "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, commands::tests::editor, synthetic_wake_and_button, upgrades_preserve_custom_and_disabled_phrases",
+      "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, commands::tests::editor, synthetic_wake_and_button, offline_replay, upgrades_preserve_custom_and_disabled_phrases",
       "added": "Hands-free commands, timeout, isolated Helium editor, Markdown, selected text, confirmed send or one taught button per app, five-minute local wake session",
       "gap": "Physical voice and live selection, button and send actions still require in-app testing. No multi-action macros or permanent listening."
     },
@@ -167,7 +167,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "5cbfe43",
+  "runtimeCommit": "a2fecf6",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",
