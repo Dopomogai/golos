@@ -106,7 +106,7 @@ impl Config {
         .contains(&self.provider.as_str())
             || !crate::mac::valid_keys(&self.key, &self.handsfree)
             || !["clean", "exact", "ai", "list"].contains(&self.mode.as_str())
-            || !["off", "suggest", "auto"].contains(&self.learn.as_str())
+            || !["off", "suggest", "auto", "instant"].contains(&self.learn.as_str())
             || !(5..=3600).contains(&self.idle)
             || !(2..=100).contains(&self.turns)
             || !(0.5..=2.5).contains(&self.sensitivity)
@@ -360,16 +360,21 @@ impl State {
         if !session.is_empty() && !s.sessions.iter().any(|x| x == session) && s.sessions.len() < 3 {
             s.sessions.push(session.into())
         }
-        if !conflict
-            && self.config.learn == "auto"
-            && s.examples.len() >= 3
-            && s.sessions.len() >= 2
-            && self.config.pairs.len() < 2000
-        {
+        let eligible = self.config.learn == "instant"
+            || (self.config.learn == "auto" && s.examples.len() >= 3 && s.sessions.len() >= 2);
+        if !conflict && eligible && self.config.pairs.len() < 2000 {
             self.config.pairs.push(s.pair.clone());
             s.applied = true;
         }
     }
+}
+// Keep voice files private even when a user's umask allows group reads.
+// Publish only complete files. Never follow or replace an existing destination.
+pub fn store_audio(path: &Path, wav: &[u8]) -> std::io::Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    temp.write_all(wav)?;
+    temp.persist_noclobber(path)?;
+    Ok(())
 }
 pub fn audio_path(id: u64) -> PathBuf {
     root().join(format!("{id}.wav"))
@@ -420,6 +425,56 @@ mod tests {
         assert!(s.config.pairs.is_empty());
         s.observe(4, "b", pair.clone());
         assert_eq!(s.config.pairs, [pair]);
+    }
+    #[test]
+    fn instant_learning_shares_hints_without_replaying_edits() {
+        let mut s = State::default();
+        s.config.learn = "instant".into();
+        s.config.skills.push("Keep bullets".into());
+        s.config.per_app = true;
+        s.config.validate().unwrap();
+        s.switch_app("app.a");
+        let p = correction("Це Тауер сіт", "Це Tower Seat").unwrap();
+        s.observe(7, "", p.clone());
+        s.observe(7, "", p.clone());
+        assert!(s.suggestions[0].applied);
+        assert_eq!(s.suggestions[0].examples, vec![7]);
+        s.switch_app("app.b");
+        let hints = s.config.hints(&Value::Null, &s.recent);
+        assert_eq!(hints["corrections"], json!([p]));
+        assert_eq!(hints["style_preferences"], json!(["Keep bullets"]));
+        assert!(s.recent.is_empty());
+        s.observe(8, "", [p[0].clone(), "Other".into()]);
+        assert_eq!(s.config.pairs, [p]);
+        assert!(!s.suggestions[1].applied);
+    }
+    #[test]
+    fn instant_respects_dismissed_and_suggested_conflicts() {
+        let mut s = State::default();
+        let a = ["Сіт".into(), "Seat".into()];
+        s.observe(1, "", a.clone());
+        s.config.learn = "instant".into();
+        s.observe(2, "", ["Сіт".into(), "Sit".into()]);
+        s.suggestions[0].dismissed = true;
+        s.observe(3, "", a);
+        assert!(s.config.pairs.is_empty());
+    }
+    #[test]
+    fn audio_is_private_and_never_overwrites() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("voice.wav");
+        let wav = include_bytes!("../../samples/quickfox.wav");
+        store_audio(&p, wav).unwrap();
+        assert_eq!(
+            fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(store_audio(&p, b"other").is_err());
+        let link = d.path().join("alias.wav");
+        symlink(&p, &link).unwrap();
+        assert!(store_audio(&link, b"other").is_err());
+        assert_eq!(fs::read(p).unwrap(), wav);
     }
     #[test]
     fn reject_numbers_and_deletes() {

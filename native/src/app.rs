@@ -360,6 +360,14 @@ impl App {
         } else if self.cancelled {
             row.status = "cancelled".into();
             row.text.clear();
+            if row.audio {
+                let p = audio_path(row.id);
+                if !p.is_symlink() && fs::remove_file(p).is_ok() {
+                    row.audio = false;
+                } else {
+                    self.last_notice = "Не вдалося видалити скасований запис.".into();
+                }
+            }
             self.phase = 0;
             self.ui.label("◉", "Скасовано");
         } else if row.status == "retry" && row.error.is_empty() {
@@ -764,7 +772,10 @@ impl App {
         row.context = !ctx.is_null();
         row.screen = image.is_some();
         if c.retain && c.history {
-            row.audio = fs::write(audio_path(row.id), &wav).is_ok()
+            row.audio = store_audio(&audio_path(row.id), &wav).is_ok();
+            if !row.audio {
+                self.last_notice = "Не вдалося зберегти WAV на цьому Mac.".into()
+            }
         }
         self.dispatch(row, wav, ctx, image)
     }
@@ -1064,7 +1075,7 @@ impl App {
                 self.last_notice = "Keychain оновлено".into();
             }
             "test" => self.test_provider(),
-            "copy" | "retry" | "audio" | "fix" => {
+            "copy" | "retry" | "audio" | "removeAudio" | "fix" => {
                 let r = self
                     .state
                     .rows
@@ -1093,7 +1104,11 @@ impl App {
                     if !r.audio || !path.is_file() || path.is_symlink() {
                         return Err("Запис відсутній".into());
                     }
-                    if action == "audio" {
+                    if action == "removeAudio" {
+                        fs::remove_file(path).map_err(|_| "Не вдалося видалити WAV")?;
+                        r.audio = false;
+                        self.last_notice = "Аудіо видалено. Текст залишився у треді.".into();
+                    } else if action == "audio" {
                         open(path.to_str().unwrap())
                     } else {
                         if r.provider != self.state.config.provider {
