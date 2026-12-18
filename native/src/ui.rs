@@ -6,7 +6,7 @@ use crate::{
 use objc2::{
     class, msg_send,
     rc::{Allocated, Retained},
-    runtime::{AnyClass, AnyObject, ClassBuilder, Sel},
+    runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
     sel,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
@@ -57,6 +57,12 @@ extern "C-unwind" fn space(_: &AnyObject, _: Sel, _: Id) {
 }
 extern "C-unwind" fn wake(_: &AnyObject, _: Sel, _: Id) {
     enqueue(Action::Wake)
+}
+// Finder sends a reopen Apple event to a running menu-bar app. Its
+// borderless meter may count as a visible window, so always raise the editor.
+extern "C-unwind" fn reopen(_: &AnyObject, _: Sel, _: Id, _: Bool) -> Bool {
+    enqueue(Action::Reopen);
+    Bool::NO
 }
 extern "C-unwind" fn menu(_: &AnyObject, _: Sel, item: Id) {
     unsafe {
@@ -266,7 +272,12 @@ impl Ui {
             sel!(userContentController:didReceiveScriptMessage:),
             message as extern "C-unwind" fn(_, _, _, _),
         );
+        cl.add_method(
+            sel!(applicationShouldHandleReopen:hasVisibleWindows:),
+            reopen as extern "C-unwind" fn(_, _, _, _) -> Bool,
+        );
         let delegate = new(cl.register());
+        let _: () = msg_send![app, setDelegate:delegate];
         let mut wing = ClassBuilder::new(c"GolosWings", class!(NSView)).unwrap();
         wing.add_method(sel!(drawRect:), draw as extern "C-unwind" fn(_, _, _));
         let view = new(wing.register());
@@ -283,6 +294,8 @@ impl Ui {
         let frame = rect(0., 0., 960., 660.);
         let win = window(class!(NSWindow), frame, 15);
         let _: () = msg_send![win,setTitle:&*string("Golos")];
+        // MoveToActiveSpace | FullScreenAuxiliary.
+        let _: () = msg_send![win, setCollectionBehavior: (2usize | 256)];
         let _: () = msg_send![win, center];
         let _: () = msg_send![win,setContentMinSize:NSSize::new(790.,550.)];
         let cfg = new(class!(WKWebViewConfiguration));
@@ -393,13 +406,23 @@ impl Ui {
             let _: () = msg_send![self.button,setToolTip:&*string(tip)];
         }
     }
-    pub fn open(&self, tab: &str) {
-        if !self.smoke {
-            unsafe {
-                let _: () = msg_send![self.app,activateIgnoringOtherApps:true];
-                let _: () = msg_send![self.win,makeKeyAndOrderFront:null_mut::<AnyObject>()];
-            }
+    pub fn reveal(&self) {
+        if self.smoke {
+            return;
         }
+        unsafe {
+            let sender = null_mut::<AnyObject>();
+            let _: () = msg_send![self.app, unhide:sender];
+            let _: () = msg_send![self.app, activateIgnoringOtherApps:true];
+            let minimized: bool = msg_send![self.win, isMiniaturized];
+            if minimized {
+                let _: () = msg_send![self.win, deminiaturize:sender];
+            }
+            let _: () = msg_send![self.win, makeKeyAndOrderFront:sender];
+        }
+    }
+    pub fn open(&self, tab: &str) {
+        self.reveal();
         self.js(&format!("go({})", serde_json::json!(tab)));
     }
     pub fn js(&self, script: &str) {

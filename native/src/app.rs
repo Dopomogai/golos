@@ -27,6 +27,7 @@ pub enum Action {
     Wake,
     Space,
     Web(Value),
+    Reopen,
     Menu(isize),
 }
 enum Work {
@@ -868,6 +869,7 @@ impl App {
                     self.ui.label("◉", "Скасовано")
                 }
             }
+            Action::Reopen => self.ui.reveal(),
             Action::Menu(i) => match i {
                 0..=5 => {
                     self.sync();
@@ -986,6 +988,8 @@ impl App {
                 || (!self.ui.smoke && !mac::check(self.tap))
             {
                 self.ui.open("setup")
+            } else if !self.ui.smoke {
+                self.ui.open("thread")
             }
             return Ok(());
         }

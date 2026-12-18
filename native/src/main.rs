@@ -170,3 +170,20 @@ fn live_thread() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "sends the generated public example WAV to Helium"]
+fn live_demo_phrase() -> Result<()> {
+    let job = provider::Job {
+        config: Config::default(),
+        prior: Session::default(),
+        recent: vec![],
+        ctx: serde_json::Value::Null,
+        image: None,
+        wav: std::fs::read("../dist/eleven/phrase.wav").map_err(|_| "Generate the demo first")?,
+    };
+    let phrase = job.perform(&mut None)?;
+    assert!(phrase.contains("зустріч") && phrase.contains("команди"));
+    println!("Demo result: {phrase}");
+    Ok(())
+}

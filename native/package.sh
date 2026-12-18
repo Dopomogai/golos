@@ -7,7 +7,7 @@ out="${1:-$PWD/../dist}"
 case "$out" in /*) ;; *) echo "Use an absolute output path" >&2; exit 1;; esac
 mkdir -p "$out"
 app="$out/Golos.app"
-dmg="$out/Golos-0.4.0-alpha.6-arm64.dmg"
+dmg="$out/Golos-0.4.0-alpha.7-arm64.dmg"
 for p in "$app" "$dmg" "$dmg.sha256"; do
   if [[ -e "$p" || -L "$p" ]]; then echo "Choose a new output folder. Already present: $p" >&2; exit 1; fi
 done
