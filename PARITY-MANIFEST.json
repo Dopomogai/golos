@@ -5,22 +5,159 @@
   "candidate": "Golos Rust preview",
   "replaceIncumbent": false,
   "routes": [
-    {"source":"dictate/hotkeys.py","surface":"fn, right option, right command, F5, hold, lock, Esc, wake","target":"mac/events","status":"planned"},
-    {"source":"dictate/bubble.py","surface":"26 recording bars per wing, processing, success, failure, corner, edit cue","target":"mac/wings","status":"planned"},
-    {"source":"dictate/insert.py","surface":"Unicode typing, multiline paste with guarded clipboard restore, permissions","target":"mac/insertion","status":"planned"},
-    {"source":"dictate/recorder.py","surface":"microphone, abort, short tap filter, mono WAV, metering","target":"audio","status":"planned"},
-    {"source":"dictate/onboarding.py","surface":"setup, permissions, key test, provider, practice","target":"setup","status":"planned"},
-    {"source":"dictate/settings.py","surface":"menu bar, refresh, add selection, diagnostics, updates, quit","target":"menu","status":"planned"},
-    {"source":"dictate/settings.py","surface":"general, key, device, sensitivity, models, credential, formatting, language","target":"settings","status":"planned"},
-    {"source":"dictate/history.py","surface":"history, copy, retry, audio recovery and retention","target":"thread","status":"planned"},
-    {"source":"dictate_core/formatter.py","surface":"prompt and context controls, fast mode, answer mode","target":"skills","status":"planned"},
-    {"source":"dictate/providers.py","surface":"app, cursor, focused draft, screen text, browser, Finder, workspace","target":"privacy","status":"planned"},
-    {"source":"dictate/helium.py","surface":"optional active-window screenshot fallback","target":"privacy","status":"planned"},
-    {"source":"dictate/learning.py","surface":"correction detection, suggestions, approve, dismiss, reviewer","target":"learn","status":"planned"},
-    {"source":"dictate_core/dictionary.py","surface":"terms, replacement pairs, reload","target":"dictionary","status":"planned"},
-    {"source":"dictate_core/stt.py","surface":"OpenRouter, MLX, OpenAI-compatible, Deepgram","target":"providers","status":"planned"},
-    {"source":"helium/src/main.rs","surface":"Antigravity audio prompt, no tools, JSON validation","target":"acp","status":"planned"},
-    {"source":"dictate/bench.py","surface":"compare retained audio across models","target":"bench","status":"planned"},
-    {"source":"site/index.html","surface":"product, docs, download, FAQ, compare, roadmap","target":"site","status":"keep"}
-  ]
+    {
+      "source": "dictate/hotkeys.py",
+      "surface": "fn, right option, right command, F5, hold, lock, Esc, wake",
+      "target": "mac/events",
+      "status": "partial",
+      "implementation": "native/src/mac.rs",
+      "check": "hotkey_dispatch_without_global_events, --exercise-local, --exercise-helium",
+      "gap": "Detached events only. Double-tap lock and monitor fallback are not ported."
+    },
+    {
+      "source": "dictate/bubble.py",
+      "surface": "26 recording bars per wing, processing, success, failure, corner, edit cue",
+      "target": "mac/wings",
+      "status": "partial",
+      "implementation": "native/src/ui.rs",
+      "check": "fades, --smoke, demo_frames",
+      "gap": "Offscreen AppKit, not a physical display or Spaces test. Edit cue is in the menu."
+    },
+    {
+      "source": "dictate/insert.py",
+      "surface": "Unicode typing, multiline paste with guarded clipboard restore, permissions",
+      "target": "mac/insertion",
+      "status": "partial",
+      "implementation": "native/src/mac.rs",
+      "check": "--smoke",
+      "gap": "Quartz Unicode payloads and private pasteboard tested. External AX focus and delivery still need an interactive check."
+    },
+    {
+      "source": "dictate/recorder.py",
+      "surface": "microphone, abort, short tap filter, mono WAV, metering",
+      "target": "audio",
+      "status": "partial",
+      "implementation": "native/src/audio.rs",
+      "check": "rates, --exercise-local",
+      "gap": "Bundled sample replaces the hardware input in the exercise. Default input only."
+    },
+    {
+      "source": "dictate/onboarding.py",
+      "surface": "setup, permissions, key test, provider, practice",
+      "target": "setup",
+      "status": "partial",
+      "implementation": "native/src/app.rs",
+      "check": "--smoke-local, tests/screens.cjs",
+      "gap": "No TCC grants or live microphone in unattended tests."
+    },
+    {
+      "source": "dictate/settings.py",
+      "surface": "menu bar, refresh, add selection, diagnostics, updates, quit",
+      "target": "menu",
+      "status": "partial",
+      "implementation": "native/src/ui.rs",
+      "check": "--smoke",
+      "gap": "Menu construction checked offscreen. Update command opens Releases."
+    },
+    {
+      "source": "dictate/settings.py",
+      "surface": "general, key, device, sensitivity, models, credential, formatting, language",
+      "target": "settings",
+      "status": "partial",
+      "implementation": "native/src/ui.rs",
+      "check": "tests/screens.cjs",
+      "gap": "System default input. No audio-device picker."
+    },
+    {
+      "source": "dictate/history.py",
+      "surface": "history, copy, retry, audio recovery and retention",
+      "target": "thread",
+      "status": "partial",
+      "implementation": "native/src/app.rs",
+      "check": "--exercise-local, tests/screens.cjs",
+      "gap": "Retained-audio retry needs a manual recording."
+    },
+    {
+      "source": "dictate_core/formatter.py",
+      "surface": "prompt and context controls, fast mode, answer mode",
+      "target": "skills",
+      "status": "partial",
+      "implementation": "native/src/state.rs",
+      "check": "exact_disables_rewriting, tests/screens.cjs",
+      "gap": "Transcription only. No answer mode or separate formatter."
+    },
+    {
+      "source": "dictate/providers.py",
+      "surface": "app, cursor, focused draft, screen text, browser, Finder, workspace",
+      "target": "privacy",
+      "status": "partial",
+      "implementation": "native/src/mac.rs",
+      "check": "exact_disables_rewriting",
+      "gap": "Optional AX context only. No browser-specific, Finder or workspace integrations."
+    },
+    {
+      "source": "dictate/helium.py",
+      "surface": "optional active-window screenshot fallback",
+      "target": "privacy",
+      "status": "partial",
+      "implementation": "native/src/mac.rs",
+      "check": "review Target::image",
+      "gap": "Opt-in. No user window captured for this check."
+    },
+    {
+      "source": "dictate/learning.py",
+      "surface": "correction detection, suggestions, approve, dismiss, reviewer",
+      "target": "learn",
+      "status": "partial",
+      "implementation": "native/src/state.rs",
+      "check": "learn_only_stable_distinct, review_limits_and_defers_ambiguity, live_idle_memory",
+      "gap": "Local reviewer only. External AX editing not exercised."
+    },
+    {
+      "source": "dictate_core/dictionary.py",
+      "surface": "terms, replacement pairs, reload",
+      "target": "dictionary",
+      "status": "partial",
+      "implementation": "native/src/state.rs",
+      "check": "approved_memory_survives_save_and_rotation, tests/screens.cjs",
+      "gap": "Preview import with explicit save. No continuous sync to old files."
+    },
+    {
+      "source": "dictate_core/stt.py",
+      "surface": "OpenRouter, MLX, OpenAI-compatible, Deepgram",
+      "target": "providers",
+      "status": "partial",
+      "implementation": "native/src/provider.rs",
+      "check": "--smoke-local, models, only_model_output",
+      "gap": "Local whisper.cpp replaces MLX in the preview. No generic API base URL. Paid calls untested."
+    },
+    {
+      "source": "helium/src/main.rs",
+      "surface": "Antigravity audio prompt, no tools, JSON validation",
+      "target": "acp",
+      "status": "verified-preview",
+      "implementation": "native/src/acp.rs",
+      "check": "live_thread, --exercise-helium, no_extra_actions",
+      "gap": "Google account with CLI 1.6.0 tested on one Mac. No server-side compact guarantee."
+    },
+    {
+      "source": "dictate/bench.py",
+      "surface": "compare retained audio across models",
+      "target": "bench",
+      "status": "legacy",
+      "implementation": "native/src/main.rs",
+      "check": "local / helium with repository sample",
+      "gap": "Retained-audio multi-model bench stays in legacy."
+    },
+    {
+      "source": "site/index.html",
+      "surface": "product, docs, download, FAQ, compare, roadmap",
+      "target": "site",
+      "status": "keep",
+      "implementation": "site/index.html",
+      "check": "tests/test_site.py, native/tests/site.cjs",
+      "gap": "Existing public downloads untouched. Preview section unpublished."
+    }
+  ],
+  "runtimeCommit": "f0fa913"
 }
