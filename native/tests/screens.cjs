@@ -285,7 +285,9 @@ if (en) {
         if (width === 960)
           await p.screenshot({ path: shot(name), animations: "disabled" });
         if (width === 960 && name === "skills") {
+          await p.setViewportSize({ width: 960, height: 930 });
           await p.locator("[data-voice=enabled]").check();
+          await p.locator("[data-voice=enabled]").blur();
           await p
             .locator(".commands")
             .evaluate((el) => el.scrollIntoView({ block: "start" }));
@@ -293,6 +295,7 @@ if (en) {
             path: shot("commands"),
             animations: "disabled",
           });
+          await p.setViewportSize({ width: 960, height: 660 });
           await p.locator("[data-voice=enabled]").uncheck();
           await p.evaluate((f) => {
             dirty = false;

@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 10",
+  "candidate": "Golos 0.4.0 alpha 11",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -88,8 +88,9 @@
       "target": "skills",
       "status": "partial",
       "implementation": "native/src/state.rs",
-      "check": "exact_disables_rewriting, tests/screens.cjs",
-      "gap": "Transcription only. No answer mode or separate formatter."
+      "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, commands::tests::editor",
+      "added": "Opt-in local hands-free commands, silence timer, isolated Helium draft editor, Markdown and confirmed send via menu",
+      "gap": "Live send and real voice commands unverified. No always-on wake word or selected-text editor."
     },
     {
       "source": "dictate/providers.py",
@@ -166,7 +167,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "31f586d",
+  "runtimeCommit": "31a54f7",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",
