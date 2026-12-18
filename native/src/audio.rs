@@ -9,9 +9,14 @@ use std::{
 };
 use std::{sync::OnceLock, time::Instant};
 // CPAL streams on macOS are !Send. Open and close on the same worker.
+pub struct Samples {
+    pub rate: u32,
+    pub data: Arc<Mutex<Vec<f32>>>,
+}
 pub struct Mic {
+    pub samples: Arc<OnceLock<Samples>>,
     pub first: Arc<OnceLock<u64>>,
-    stop: std::sync::mpsc::Sender<()>,
+    stop: std::sync::mpsc::Sender<Option<usize>>,
     worker: std::thread::JoinHandle<Result<Vec<u8>>>,
     pub peak: Arc<AtomicU32>,
 }
@@ -30,6 +35,7 @@ impl Mic {
             wav(&pcm, data.spec().sample_rate)
         });
         Self {
+            samples: Default::default(),
             worker,
             first: Arc::new(OnceLock::new()),
             stop,
@@ -41,15 +47,23 @@ impl Mic {
         let (stop, rx) = std::sync::mpsc::channel();
         let first = Arc::new(OnceLock::new());
         let peak = Arc::new(AtomicU32::new(0));
+        let samples = Arc::new(OnceLock::new());
+        let live = samples.clone();
         let stamp = first.clone();
         let level = peak.clone();
         let worker = std::thread::spawn(move || {
             let capture = Capture::start(down, stamp, level)?;
-            rx.recv_timeout(std::time::Duration::from_secs(305))
+            let _ = live.set(Samples {
+                data: capture.data.clone(),
+                rate: capture.rate,
+            });
+            let cut = rx
+                .recv_timeout(std::time::Duration::from_secs(305))
                 .map_err(|_| "Скасовано")?;
-            capture.finish()
+            capture.finish(cut)
         });
         Self {
+            samples,
             stop,
             worker,
             first,
@@ -59,8 +73,8 @@ impl Mic {
     pub fn failed(&self) -> bool {
         self.worker.is_finished()
     }
-    pub fn finish(self) -> Result<Vec<u8>> {
-        let _ = self.stop.send(());
+    pub fn finish(self, cut: Option<usize>) -> Result<Vec<u8>> {
+        let _ = self.stop.send(cut);
         self.worker.join().map_err(|_| "Помилка аудіопотоку")?
     }
 }
@@ -121,16 +135,19 @@ impl Capture {
             broken,
         })
     }
-    pub fn finish(self) -> Result<Vec<u8>> {
+    pub fn finish(self, cut: Option<usize>) -> Result<Vec<u8>> {
         drop(self.stream);
         if self.broken.load(Ordering::Relaxed) {
             return Err("Зв’язок із мікрофоном втрачено".into());
         }
         let samples = self.data.lock().map_err(|_| "Помилка запису")?;
-        wav(&samples, self.rate)
+        wav(
+            &samples[..cut.unwrap_or(samples.len()).min(samples.len())],
+            self.rate,
+        )
     }
 }
-fn wav(samples: &[f32], rate: u32) -> Result<Vec<u8>> {
+pub(crate) fn wav(samples: &[f32], rate: u32) -> Result<Vec<u8>> {
     let n = samples.len() * 16000 / rate as usize;
     if n < 4800 {
         return Err("Коротке натискання".into());

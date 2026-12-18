@@ -12,6 +12,7 @@ type Ptr = *mut c_void;
 type Id = *mut AnyObject;
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
+    fn AXUIElementPerformAction(obj: Ptr, action: *const NSString) -> i32;
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: Id) -> bool;
     static kAXTrustedCheckOptionPrompt: Id;
@@ -206,6 +207,16 @@ impl Target {
             let id: *const NSString = msg_send![app, bundleIdentifier];
             id.as_ref().map(|s| s.to_string()).unwrap_or_default()
         }
+    }
+    pub fn supports_send(&self) -> bool {
+        matches!(
+            self.bundle_id().as_str(),
+            "com.openai.codex"
+                | "com.openai.chat"
+                | "ru.keepcoder.Telegram"
+                | "com.tdesktop.Telegram"
+                | "com.apple.MobileSMS"
+        )
     }
     pub fn load_title(&mut self) {
         self.title = unsafe {
@@ -826,4 +837,89 @@ pub fn check_insertion() {
         let _: () = msg_send![pb, releaseGlobally];
         println!("Quartz Unicode + private pasteboard restore and interference checks passed");
     }
+}
+
+// Explicit menu confirmation only, with a fresh check of the destination.
+// Never synthesize Return or search other windows for a substitute button.
+pub struct Draft {
+    pub target: Target,
+    pub text: String,
+    pub expires: u64,
+}
+fn send_label(label: &str) -> bool {
+    matches!(
+        label.trim().to_lowercase().as_str(),
+        "send" | "send message" | "надіслати" | "надіслати повідомлення" | "відправити"
+    )
+}
+impl Draft {
+    pub fn confirm(mut self) -> bool {
+        let t = &mut self.target;
+        if self.expires <= crate::state::now()
+            || !t.matches()
+            || self.text.trim().is_empty()
+            || t.value() != self.text
+        {
+            return false;
+        }
+        let title = t.title.clone();
+        t.load_title();
+        if title.trim().is_empty() || title != t.title || !t.supports_send() {
+            return false;
+        }
+        unsafe {
+            let Some(field) = t.field.as_ref() else {
+                return false;
+            };
+            let Some(parent) = attr(field.0, "AXParent") else {
+                return false;
+            };
+            let Some(children) = attr(parent.0, "AXChildren") else {
+                return false;
+            };
+            if CFGetTypeID(children.0) != CFArrayGetTypeID() || CFArrayGetCount(children.0) > 24 {
+                return false;
+            }
+            let mut button = None;
+            for i in 0..CFArrayGetCount(children.0) {
+                let node = CFArrayGetValueAtIndex(children.0, i);
+                if text(node, "AXRole") != "AXButton" {
+                    continue;
+                }
+                if send_label(&text(node, "AXTitle")) || send_label(&text(node, "AXDescription")) {
+                    if button.is_some() {
+                        return false;
+                    }
+                    button = Some(node);
+                }
+            }
+            let Some(node) = button else { return false };
+            let mut pid = 0;
+            if AXUIElementGetPid(node, &mut pid) != 0
+                || pid != t.pid
+                || !t.matches()
+                || t.value() != self.text
+            {
+                return false;
+            }
+            t.load_title();
+            if title != t.title || self.expires <= crate::state::now() {
+                return false;
+            }
+            AXUIElementPerformAction(node, &*NSString::from_str("AXPress")) == 0
+        }
+    }
+}
+
+#[test]
+fn only_explicit_send_buttons() {
+    assert!(send_label("Надіслати повідомлення"));
+    assert!(!send_label("Resend"));
+    assert!(!send_label("Send money"));
+    assert!(!Draft {
+        target: Target::fixture(),
+        text: "demo".into(),
+        expires: 0
+    }
+    .confirm());
 }

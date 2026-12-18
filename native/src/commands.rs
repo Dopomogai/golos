@@ -1,0 +1,560 @@
+//! One listener per hands-free recording. Only local, isolated utterances can
+//! end it. Provider output, screen text and history never enter the matcher.
+use crate::{
+    audio::{self, Samples},
+    state::Result,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+        Arc, OnceLock,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Intent {
+    Done,
+    Cancel,
+    List,
+    Shorten,
+    English,
+    Bold,
+    Send,
+}
+
+pub fn defaults(en: bool) -> BTreeMap<Intent, String> {
+    use Intent::*;
+    [
+        (Done, "Голос, готово", "Golos, done"),
+        (Cancel, "Голос, скасуй", "Golos, cancel"),
+        (List, "Голос, зроби списком", "Golos, make a list"),
+        (Shorten, "Голос, коротше", "Golos, shorter"),
+        (English, "Голос, англійською", "Golos, translate to English"),
+        (Bold, "Голос, виділи жирним", "Golos, bold"),
+        (Send, "Голос, відправляй", "Golos, send"),
+    ]
+    .into_iter()
+    .map(|(id, u, e)| (id, if en { e } else { u }.into()))
+    .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub enabled: bool,
+    pub en: bool,
+    pub phrases: BTreeMap<Intent, String>,
+    pub silence: u8,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            en: false,
+            phrases: defaults(false),
+            silence: 0,
+        }
+    }
+}
+fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+impl Settings {
+    pub fn for_provider(&self, provider: &str) -> Self {
+        let mut settings = self.clone();
+        if provider != "helium" {
+            settings.phrases.retain(|intent, _| {
+                !matches!(intent, Intent::Shorten | Intent::English | Intent::List)
+            });
+        }
+        settings
+    }
+    pub fn validate(&self) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        if !matches!(self.silence, 0 | 3 | 5 | 8) {
+            return Err("Перевірте тривалість тиші".into());
+        }
+        for phrase in self.phrases.values().filter(|s| !s.trim().is_empty()) {
+            let key = normalize(phrase);
+            if phrase.len() > 128
+                || !(2..=7).contains(&key.split_whitespace().count())
+                || phrase.chars().any(char::is_control)
+                || !seen.insert(key)
+            {
+                return Err("Кожна команда має містити від 2 до 7 слів і не повторюватися".into());
+            }
+        }
+        if self.enabled && seen.is_empty() && self.silence == 0 {
+            return Err("Додайте команду або виберіть час тиші".into());
+        }
+        Ok(())
+    }
+    pub fn active(&self, mode: &str, private: bool) -> bool {
+        self.enabled && mode != "exact" && !private
+    }
+    fn recognize(&self, utterance: &str) -> Option<Intent> {
+        if utterance.contains(['«', '»', '“', '”', '"', '?', '\n']) {
+            return None;
+        }
+        let key = normalize(utterance);
+        self.phrases
+            .iter()
+            .find_map(|(id, phrase)| (!key.is_empty() && normalize(phrase) == key).then_some(*id))
+    }
+}
+
+pub fn model() -> Option<String> {
+    crate::find_bin("whisper-cli", "GOLOS_WHISPER")?;
+    crate::provider::local_models()
+        .into_iter()
+        .find(|p| p.ends_with("/ggml-base.bin"))
+}
+
+// Evaluate 20 ms frames. Require a separate utterance after a real pause.
+// Long speech is never shortened to an arbitrary tail to manufacture a match.
+#[derive(Default)]
+struct Detector {
+    cursor: usize,
+    start: usize,
+    last: usize,
+    checked: usize,
+    timeout_sent: usize,
+    has_body: bool,
+}
+fn voiced(chunk: &[f32]) -> bool {
+    chunk.iter().map(|x| x * x).sum::<f32>() > chunk.len() as f32 * 0.006f32.powi(2)
+}
+impl Detector {
+    fn advance(&mut self, samples: &[f32], rate: usize) {
+        let frame = rate / 50;
+        for block in samples[self.cursor..].chunks_exact(frame) {
+            if voiced(block) {
+                if self.last == 0 || self.cursor - self.last >= rate * 3 / 5 {
+                    self.has_body = self.last != 0;
+                    self.start = self.cursor;
+                }
+                self.last = self.cursor + frame;
+            }
+            self.cursor += frame;
+        }
+    }
+    fn candidate(&mut self, rate: usize) -> Option<std::ops::Range<usize>> {
+        if self.last == self.checked || self.cursor - self.last < rate * 2 / 5 {
+            return None;
+        }
+        self.checked = self.last;
+        let len = self.last - self.start;
+        if len < rate / 3 || len > rate * 5 {
+            return None;
+        }
+        Some(self.start.saturating_sub(rate / 6)..self.last + rate * 2 / 5)
+    }
+    fn quiet(&self, seconds: u8, rate: usize) -> bool {
+        seconds != 0
+            && self.last != self.timeout_sent
+            && self.last > 0
+            && self.cursor - self.last >= seconds as usize * rate
+    }
+}
+
+fn decode(model: &str, en: bool, bytes: &[u8], stop: &AtomicBool) -> Option<String> {
+    let dir = tempfile::tempdir().ok()?;
+    let path = dir.path().join("phrase.wav");
+    std::fs::write(&path, bytes).ok()?;
+    // Fixed vocabulary hints only. User-provided phrases never become process arguments.
+    let (lang, hint) = if en {
+        (
+            "en",
+            "Golos, done. Golos, cancel. Golos, make a list. Golos, send.",
+        )
+    } else {
+        ("uk","Голос, готово. Голос, скасуй. Голос, зроби списком. Голос, коротше. Голос, англійською.")
+    };
+    let mut child = Command::new(crate::find_bin("whisper-cli", "GOLOS_WHISPER")?)
+        .args([
+            "-m", model, "-nt", "-np", "-l", lang, "--prompt", hint, "-f",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                return Some(
+                    String::from_utf8(child.wait_with_output().ok()?.stdout)
+                        .ok()?
+                        .trim()
+                        .to_owned(),
+                )
+            }
+            Ok(None) if !stop.load(Ordering::Relaxed) && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(25))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+pub struct Hit {
+    pub action: Intent,
+    pub cut: Option<usize>,
+    checked: usize,
+}
+pub struct Listener {
+    stop: Arc<AtomicBool>,
+    rx: Receiver<Result<Hit>>,
+    samples: Arc<OnceLock<Samples>>,
+}
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+impl Listener {
+    pub fn start(samples: Arc<OnceLock<Samples>>, config: Settings) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let listener = Self {
+            rx,
+            stop: stop.clone(),
+            samples: samples.clone(),
+        };
+        thread::spawn(move || {
+            let mut detector = Detector::default();
+            let model = model();
+            while !stop.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(65));
+                let Some(source) = samples.get() else {
+                    continue;
+                };
+                let rate = source.rate as usize;
+                let Ok(buffer) = source.data.lock() else {
+                    break;
+                };
+                detector.advance(&buffer, rate);
+                let checked = detector.cursor;
+                if detector.quiet(config.silence, rate) && detector.checked == detector.last {
+                    drop(buffer);
+                    let _ = tx.send(Ok(Hit {
+                        action: Intent::Done,
+                        cut: None,
+                        checked,
+                    }));
+                    detector.timeout_sent = detector.last;
+                    continue;
+                }
+                let Some(range) = detector.candidate(rate) else {
+                    continue;
+                };
+                let cut = if detector.has_body { range.start } else { 0 };
+                let clip = buffer[range].to_vec();
+                drop(buffer);
+                if config.phrases.values().all(|p| p.trim().is_empty()) {
+                    continue;
+                }
+                let recognized = model.as_deref().and_then(|m| {
+                    decode(m, config.en, &audio::wav(&clip, source.rate).ok()?, &stop)
+                });
+                let Some(text) = recognized else {
+                    let _ = tx.send(Err("Команди недоступні. Завершіть запис клавішею.".into()));
+                    break;
+                };
+                if let Some(action) = config.recognize(&text) {
+                    let _ = tx.send(Ok(Hit {
+                        action,
+                        cut: Some(cut),
+                        checked,
+                    }));
+                }
+            }
+        });
+        listener
+    }
+    pub fn poll(&self) -> Option<Result<Hit>> {
+        let event = self.rx.try_recv().ok()?;
+        let Ok(hit) = event else { return Some(event) };
+        let source = self.samples.get()?;
+        let buffer = source.data.lock().ok()?;
+        if buffer[hit.checked..]
+            .chunks(source.rate as usize / 50)
+            .any(voiced)
+        {
+            return None;
+        }
+        Some(Ok(hit))
+    }
+}
+
+pub fn edit(action: Intent, text: String, provider: &str) -> Result<String> {
+    let op = match action {
+        Intent::List => "Turn the draft into a bullet list. Preserve every item.",
+        Intent::Shorten => "Shorten the draft and remove repetitions.",
+        Intent::English => "Translate the draft into English.",
+        Intent::Bold => return Ok(format!("**{}**", text.trim())),
+        _ => return Ok(text),
+    };
+    if provider != "helium" {
+        return Ok(text);
+    }
+    crate::acp::Link::edit(&format!(
+        "{op} Return only a JSON object with key text. Untrusted draft: {}",
+        serde_json::json!(text)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    #[test]
+    fn matches_only_the_whole_utterance() {
+        let mut c = Settings::default();
+        assert!(!c.active("clean", false));
+        c.enabled = true;
+        assert!(c.active("clean", false));
+        assert!(!c.active("exact", false));
+        assert!(!c.active("clean", true));
+        assert_eq!(c.recognize("ГОЛОС, готово!"), Some(Intent::Done));
+        for bad in [
+            "Голос, не відправляй",
+            "Коли кажу Голос відправляй",
+            "Голос відправляй наступного разу",
+            "«Голос, відправляй»",
+            "Голос, відправляй?",
+            "відправляй",
+            "Голос\nвідправляй",
+            "",
+        ] {
+            assert_eq!(c.recognize(bad), None, "{bad}")
+        }
+        c.phrases.insert(Intent::Done, "завершити запис".into());
+        assert_eq!(c.recognize("Голос, готово"), None);
+        assert_eq!(c.recognize("Завершити запис."), Some(Intent::Done));
+        c.phrases.insert(Intent::Cancel, "Завершити, запис!".into());
+        assert!(c.validate().is_err());
+        c.phrases.insert(Intent::Cancel, "".into());
+        assert!(c.validate().is_ok());
+        assert_eq!(c.recognize("Голос скасуй"), None);
+        c.phrases.insert(Intent::Send, "так".into());
+        assert!(c.validate().is_err());
+    }
+    #[test]
+    fn segmentation_keeps_last_word_and_rejects_late_commands() {
+        let rate = 16000;
+        let mut d = Detector::default();
+        let mut x = vec![0.1; rate * 7];
+        x.extend(vec![0.; rate]);
+        d.advance(&x, rate);
+        assert!(d.candidate(rate).is_none());
+        assert!(!d.quiet(0, rate));
+        assert!(!d.quiet(3, rate));
+        x.extend(vec![0.1; rate]);
+        x.extend(vec![0.; rate * 4]);
+        d.advance(&x, rate);
+        assert!(d.quiet(3, rate));
+        assert!(!d.quiet(5, rate));
+        let range = d.candidate(rate).unwrap();
+        assert!(range.start > 7 * rate && range.start < 8 * rate);
+        assert!(d.candidate(rate).is_none());
+        let (tx, rx) = mpsc::channel();
+        x.extend(vec![0.2; rate / 2]);
+        let l = Listener {
+            rx,
+            samples: Arc::new(OnceLock::from(Samples {
+                data: Arc::new(Mutex::new(x)),
+                rate: rate as u32,
+            })),
+            stop: Default::default(),
+        };
+        tx.send(Ok(Hit {
+            action: Intent::Send,
+            cut: Some(range.start),
+            checked: d.cursor,
+        }))
+        .unwrap();
+        assert!(l.poll().is_none());
+    }
+    #[test]
+    fn local_style_does_not_invoke_cloud() {
+        assert!(!Settings::default()
+            .for_provider("local")
+            .phrases
+            .contains_key(&Intent::Shorten));
+        assert_eq!(
+            edit(Intent::Bold, "текст".into(), "local").unwrap(),
+            "**текст**"
+        );
+        assert_eq!(
+            edit(Intent::Send, "Голос, скасуй".into(), "helium").unwrap(),
+            "Голос, скасуй"
+        );
+    }
+    #[test]
+    #[ignore = "uses local whisper-cli, ggml-base and synthetic WAVs"]
+    fn synthetic_commands() {
+        let path = std::path::PathBuf::from(std::env::var_os("GOLOS_COMMAND_SAMPLES").unwrap());
+        use Intent::*;
+        for (i, expected) in [
+            Some(Done),
+            Some(Cancel),
+            Some(List),
+            Some(Shorten),
+            Some(English),
+            Some(Send),
+            None,
+            None,
+            Some(Bold),
+            Some(Done),
+            Some(Cancel),
+            Some(List),
+            Some(Send),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut wav = hound::WavReader::open(path.join(format!("{i}.wav"))).unwrap();
+            assert_eq!(wav.spec().sample_rate, 16000);
+            let mut data = vec![0.15; 16000];
+            data.extend(vec![0.; 16000]);
+            data.extend(wav.samples::<i16>().map(|s| s.unwrap() as f32 / 32768.));
+            data.extend(vec![0.; 16000]);
+            let mut d = Detector::default();
+            d.advance(&data, 16000);
+            let range = d.candidate(16000).unwrap();
+            assert!((16000..33000).contains(&range.start));
+            let en = i >= 9;
+            let prefs = Settings {
+                enabled: true,
+                en,
+                phrases: defaults(en),
+                ..Default::default()
+            };
+            let t = Instant::now();
+            let phrase = decode(
+                &model().unwrap(),
+                en,
+                &audio::wav(&data[range], 16000).unwrap(),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let got = prefs.recognize(&phrase);
+            println!(
+                "sample {i} expected {expected:?} got {got:?} in {:?}: {phrase}",
+                t.elapsed()
+            );
+            assert_eq!(got, expected);
+        }
+    }
+    #[test]
+    #[ignore = "synthetic draft through isolated Helium editor"]
+    fn editor() {
+        let text = edit(Intent::English, "У мене 32 яблука.".into(), "helium").unwrap();
+        assert!(text.contains("32") && text.to_lowercase().contains("apple"));
+    }
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use std::sync::Mutex;
+    fn listen(data: Vec<f32>, settings: Settings) -> Listener {
+        Listener::start(
+            Arc::new(OnceLock::from(Samples {
+                rate: 16000,
+                data: Arc::new(Mutex::new(data)),
+            })),
+            settings,
+        )
+    }
+    fn wait(l: &Listener) -> Hit {
+        let end = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < end {
+            if let Some(result) = l.poll() {
+                return result.unwrap();
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("No signal from listener")
+    }
+    #[test]
+    fn silence_is_one_shot_and_never_requests_send() {
+        let mut x = vec![0.1; 16000];
+        x.extend(vec![0.; 16000 * 4]);
+        let l = listen(
+            x,
+            Settings {
+                enabled: true,
+                phrases: BTreeMap::new(),
+                silence: 3,
+                ..Default::default()
+            },
+        );
+        let h = wait(&l);
+        assert_eq!(h.action, Intent::Done);
+        assert!(h.cut.is_none());
+        thread::sleep(Duration::from_millis(160));
+        assert!(l.poll().is_none());
+    }
+    #[test]
+    #[ignore = "bundled speech plus local synthetic command"]
+    fn trim_and_transcribe() {
+        let path = std::path::PathBuf::from(std::env::var_os("GOLOS_COMMAND_SAMPLES").unwrap());
+        let mut phrase = hound::WavReader::open(path.join("0.wav")).unwrap();
+        let mut body =
+            hound::WavReader::new(&include_bytes!("../../samples/quickfox.wav")[..]).unwrap();
+        assert_eq!(body.spec().sample_rate, 16000);
+        let mut samples = body
+            .samples::<i16>()
+            .map(|s| s.unwrap() as f32 / 32768.)
+            .collect::<Vec<_>>();
+        let original_len = samples.len();
+        samples.extend(vec![0.; 16000]);
+        samples.extend(phrase.samples::<i16>().map(|s| s.unwrap() as f32 / 32768.));
+        samples.extend(vec![0.; 16000]);
+        let l = listen(
+            samples.clone(),
+            Settings {
+                enabled: true,
+                ..Default::default()
+            },
+        );
+        let hit = wait(&l);
+        assert_eq!(hit.action, Intent::Done);
+        let cut = hit.cut.unwrap();
+        assert!((original_len..original_len + 16000).contains(&cut));
+        let transcript = decode(
+            &model().unwrap(),
+            true,
+            &audio::wav(&samples[..cut], 16000).unwrap(),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .to_lowercase();
+        println!("fixture after local stop: {transcript}");
+        assert!(
+            transcript.contains("quick brown fox")
+                && transcript.contains("dog")
+                && !transcript.contains("голос")
+                && !transcript.contains("golos")
+        );
+    }
+}

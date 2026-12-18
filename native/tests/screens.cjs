@@ -10,6 +10,27 @@ const out = path.resolve(en ? "../dist/preview-en" : "../dist/preview"),
 const shot = (p) => path.join(out, p + ".png");
 const fixture = {
   ready: true,
+  commandReady: true,
+  presets: [
+    {
+      done: "Голос, готово",
+      cancel: "Голос, скасуй",
+      list: "Голос, зроби списком",
+      shorten: "Голос, коротше",
+      english: "Голос, англійською",
+      bold: "Голос, виділи жирним",
+      send: "Голос, відправляй",
+    },
+    {
+      done: "Golos, done",
+      cancel: "Golos, cancel",
+      list: "Golos, make a list",
+      shorten: "Golos, shorter",
+      english: "Golos, translate to English",
+      bold: "Golos, bold",
+      send: "Golos, send",
+    },
+  ],
   listening: true,
   permissions: { mic: true, ax: true, screen: false },
   agy: true,
@@ -20,6 +41,7 @@ const fixture = {
   notice: "",
   session: { id: "demo-013", used: 1106, size: 1048576, turns: 1 },
   config: {
+    commands: { enabled: false, en, silence: 0, phrases: {} },
     key: "fn",
     handsfree: "",
     provider: "helium",
@@ -110,6 +132,7 @@ if (en) {
         },
       };
     });
+    fixture.config.commands.phrases = { ...fixture.presets[Number(en)] };
     await p.goto(
       pathToFileURL(path.resolve(process.env.GOLOS_UI || "ui/index.html")).href,
     );
@@ -129,6 +152,19 @@ if (en) {
     });
     await click("language");
     await click("skills");
+    await p.locator("[data-voice=enabled]").check();
+    await p.locator("[data-voice=silence]").selectOption("5");
+    await p.locator("[data-phrase=done]").fill("My final words");
+    await p.locator("[data-voice=en]").selectOption(en ? "uk" : "en");
+    assert.equal(
+      await p.locator("[data-phrase=done]").inputValue(),
+      "My final words",
+    );
+    await p.locator("[data-phrase=send]").fill("MY, FINAL WORDS!");
+    await click("save");
+    assert.equal(await p.locator("#dialog").isVisible(), true);
+    await click("cancel");
+    await p.locator("[data-phrase=send]").fill("");
     const rule = p.locator('[data-field="skills"]');
     await rule.fill("Golos · Привіт!");
     await click("language");
@@ -139,6 +175,12 @@ if (en) {
       (await p.evaluate(() => events.at(-1))).config.language,
       "auto",
     );
+    const voice = (await p.evaluate(() => events.at(-1))).config.commands;
+    assert.equal(voice.enabled, true);
+    assert.equal(voice.silence, 5);
+    assert.equal(voice.en, !en);
+    assert.equal(voice.phrases.done, "My final words");
+    assert.equal(voice.phrases.send, "");
     await p.evaluate((f) => {
       f.appPath = "/Applications/Golos.app";
       f.permissions = { mic: false, ax: false };
@@ -242,6 +284,21 @@ if (en) {
         }
         if (width === 960)
           await p.screenshot({ path: shot(name), animations: "disabled" });
+        if (width === 960 && name === "skills") {
+          await p.locator("[data-voice=enabled]").check();
+          await p
+            .locator(".commands")
+            .evaluate((el) => el.scrollIntoView({ block: "start" }));
+          await p.screenshot({
+            path: shot("commands"),
+            animations: "disabled",
+          });
+          await p.locator("[data-voice=enabled]").uncheck();
+          await p.evaluate((f) => {
+            dirty = false;
+            receive(f);
+          }, fixture);
+        }
       }
     }
     await p.evaluate((f) => {
@@ -360,7 +417,7 @@ if (en) {
 <rect x="26" y="80" width="628" height="233" stroke="#141413" fill="#faf8f3"/>
 <path fill="#e8cf3a" stroke="#1b1d22" stroke-width="3" d="M291 177H355V162H368V174H381V186H394V198H381V210H368V222H355V207H291Z"/>
 <text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">${en ? "Drag Golos into Applications" : "Перетягніть Golos до Applications"}</text>
-<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 10</text></svg>`;
+<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 11</text></svg>`;
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs

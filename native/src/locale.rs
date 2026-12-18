@@ -139,7 +139,17 @@ pub fn message(uk: &str, english: bool) -> &str {
         "Завантажте оновлення зі сторінки релізу й замініть застосунок після завершення Golos." => "Download the update from the release page. Quit Golos before replacing the app.",
         "Новішої стабільної версії немає." => "No newer stable version is available.",
         "Не вдалося перевірити реліз. Спробуйте пізніше." => "Could not check for updates. Try again later.",
-        _ => uk,
+ "Перевірте тривалість тиші"=>"Check the silence duration",
+ "Кожна команда має містити від 2 до 7 слів і не повторюватися"=>"Use unique phrases with 2–7 words",
+ "Додайте команду або виберіть час тиші"=>"Add a command or choose a silence timer",
+ "Команди недоступні. Завершіть запис клавішею."=>"Commands unavailable. Use the shortcut to finish recording.",
+ "Чернетка залишилась у полі. Надішліть її вручну."=>"Draft left in the text field. Send it manually.",
+ "Вправа завершена. Надсилання імітовано."=>"Practice complete. Sending was simulated.",
+ "Підтвердьте надсилання в меню Golos"=>"Confirm sending in the Golos menu",
+ "Натиснуто кнопку надсилання. Перевірте чат."=>"Send button pressed. Check the conversation.",
+ "Надсилання не підтверджено. Перевірте чат."=>"Send unconfirmed. Check the conversation.",
+ "Потрібні whisper-cli та ggml-base.bin"=>"Install whisper-cli and ggml-base.bin",
+ _ => uk,
     }
 }
 

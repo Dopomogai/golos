@@ -1,6 +1,7 @@
 use crate::{
     acp::Link,
     audio::Mic,
+    commands::{self, Intent, Listener},
     mac::{self, Paste, Target},
     provider::{self, Job},
     state::*,
@@ -112,7 +113,13 @@ fn worker(work: Receiver<Work>, send: Sender<Event>) {
                 let mut isolated = None;
                 let slot = if test { &mut isolated } else { &mut link };
                 let start = Instant::now();
-                let r = job.perform(slot);
+                let r = job.perform(slot).and_then(|text| {
+                    if let Some(action) = row.command {
+                        return commands::edit(action, text.clone(), &job.config.provider)
+                            .inspect_err(|_| row.text = text);
+                    }
+                    Ok(text)
+                });
                 row.ms = start.elapsed().as_millis() as u64;
                 let session = slot
                     .as_ref()
@@ -190,6 +197,10 @@ struct App {
     capture_tx: Sender<Event>,
     tap: *mut std::ffi::c_void,
     mic: Option<Mic>,
+    listener: Option<Listener>,
+    command: Option<Intent>,
+    draft: Option<mac::Draft>,
+    command_window: Option<String>,
     target: Option<Target>,
     locked: bool,
     busy: bool,
@@ -243,6 +254,10 @@ pub fn start(state: State, smoke: bool) {
             capture_tx,
             tap,
             mic: None,
+            listener: None,
+            command: None,
+            draft: None,
+            command_window: None,
             target: None,
             locked: false,
             busy: false,
@@ -325,6 +340,8 @@ impl App {
             }
         }
         data["local"] = json!(provider::local_models());
+        data["commandReady"] = json!(commands::model().is_some());
+        data["presets"] = json!([commands::defaults(false), commands::defaults(true)]);
         data["models"] = json!(self.models);
         data["agy"] = json!(crate::find_bin("agy", "GOLOS_AGY").is_some());
         data["whisper"] = json!(crate::find_bin("whisper-cli", "GOLOS_WHISPER").is_some());
@@ -359,6 +376,12 @@ impl App {
         }
         self.sync()
     }
+    fn clear_draft(&mut self) {
+        if self.draft.take().is_some() {
+            self.ui.offer_send(None);
+            self.ui.label("◉", "Golos");
+        }
+    }
     fn finish(&mut self, mut row: Row, ok: bool) {
         self.busy = false;
         self.last_active = now();
@@ -372,8 +395,32 @@ impl App {
             self.phase = 4;
             self.hide = now() + 1100;
             self.ui.label("✓", "Вставлено");
-            if !private
+            if row.command == Some(Intent::Send) {
+                self.last_notice = "Чернетка залишилась у полі. Надішліть її вручну.".into();
+                if self.practice {
+                    self.last_notice = "Вправа завершена. Надсилання імітовано.".into();
+                } else if let (Some(t), Some(initial)) =
+                    (self.target.as_mut(), self.command_window.take())
+                {
+                    t.load_title();
+                    if !initial.is_empty() && t.title == initial && t.matches() && t.supports_send()
+                    {
+                        self.ui.offer_send(Some(t));
+                        self.ui.label("↗ ?", "Підтвердьте надсилання в меню Golos");
+                        self.draft = Some(mac::Draft {
+                            target: self.target.take().unwrap(),
+                            text: row.text.clone(),
+                            expires: now() + 15000,
+                        });
+                        self.last_notice = "Підтвердьте надсилання в меню Golos".into();
+                    }
+                }
+            } else if !private
                 && !self.practice
+                && !matches!(
+                    row.command,
+                    Some(Intent::Shorten | Intent::English | Intent::List | Intent::Bold)
+                )
                 && self.state.config.learn != "off"
                 && self.state.config.history
             {
@@ -502,6 +549,24 @@ impl App {
                 self.show(&e, true)
             }
         }
+        if let Some(result) = self.listener.as_ref().and_then(Listener::poll) {
+            self.listener = None;
+            match result {
+                Err(msg) => {
+                    self.show(&msg, false);
+                    self.ui
+                        .label("!", "Команди недоступні. Завершіть запис клавішею.")
+                }
+                Ok(hit) if hit.action == Intent::Cancel || hit.cut == Some(0) => {
+                    let _ = self.handle(Action::Abort);
+                }
+                Ok(hit) => {
+                    self.locked = false;
+                    self.command = hit.cut.map(|_| hit.action);
+                    self.complete(hit.cut);
+                }
+            }
+        }
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 Event::Update(result) => {
@@ -536,9 +601,15 @@ impl App {
         if self.restore.as_ref().is_some_and(|p| t >= p.at) {
             self.restore.take().unwrap().finish()
         }
+        if self.draft.as_ref().is_some_and(|d| t >= d.expires) {
+            self.clear_draft();
+            self.show("Чернетка залишилась у полі. Надішліть її вручну.", false);
+        }
         if self.phase >= 4 && t >= self.hide {
             self.phase = 0;
-            if self.private_next {
+            if self.draft.is_some() {
+                self.ui.label("↗ ?", "Підтвердьте надсилання в меню Golos");
+            } else if self.private_next {
                 self.ui.label("◇", "Приватна фраза · лише локально")
             } else {
                 self.ui.label("◉", "Golos")
@@ -690,6 +761,10 @@ impl App {
         if self.busy || self.mic.is_some() {
             return Ok(());
         }
+        self.clear_draft();
+        self.command_window = None;
+        self.command = None;
+        self.listener = None;
         self.trigger_us = Some(us as u64);
         self.watch = None;
         self.last_active = now();
@@ -748,13 +823,17 @@ impl App {
         if self.locked {
             return;
         }
+        self.complete(None);
+    }
+    fn complete(&mut self, cut: Option<usize>) {
+        self.listener = None;
         let Some(mic) = self.mic.take() else { return };
         self.phase = 3;
         self.busy = true;
         self.ui.label("•••", "Обробка");
         let tx = self.capture_tx.clone();
         thread::spawn(move || {
-            let _ = tx.send(Event::Captured(mic.finish()));
+            let _ = tx.send(Event::Captured(mic.finish(cut)));
         });
     }
     fn captured(&mut self, result: Result<Vec<u8>>) {
@@ -785,6 +864,7 @@ impl App {
             id: now(),
             app: target.name.clone(),
             status: "voice".into(),
+            command: self.command.take(),
             trigger_us: self.trigger_us,
             first_us: self.first_sample.take().and_then(|s| s.get().copied()),
             ..Default::default()
@@ -876,7 +956,28 @@ impl App {
             }
             Action::Release => self.release(),
             Action::Toggle => {
-                if self.mic.is_some() {
+                if let Some(mic) = &self.mic {
+                    let c = &self.state.config;
+                    if !self.locked
+                        && self.probe.is_none()
+                        && c.commands.active(&c.mode, self.private_next)
+                    {
+                        self.listener = Some(Listener::start(
+                            mic.samples.clone(),
+                            c.commands.for_provider(&c.provider),
+                        ));
+                        if !self.practice
+                            && c.commands
+                                .phrases
+                                .get(&Intent::Send)
+                                .is_some_and(|p| !p.is_empty())
+                        {
+                            if let Some(t) = self.target.as_mut().filter(|t| t.supports_send()) {
+                                t.load_title();
+                                self.command_window = Some(t.title.clone());
+                            }
+                        }
+                    }
                     self.locked = true;
                     self.phase = 2;
                     self.ui.label("●  ⌁", "Вільні руки")
@@ -884,6 +985,7 @@ impl App {
             }
             Action::Space => self.ui.space_changed(),
             Action::Abort | Action::Wake => {
+                self.clear_draft();
                 if matches!(a, Action::Wake) {
                     self.invalidate_candidate();
                     mac::reset();
@@ -892,6 +994,8 @@ impl App {
                 if self.busy {
                     self.cancelled = true
                 }
+                self.listener = None;
+                self.command = None;
                 if let Some(mic) = self.mic.take() {
                     drop(mic);
                     self.target = None;
@@ -928,6 +1032,21 @@ impl App {
                     {
                         self.state.config.terms.push(t);
                         self.persist()
+                    }
+                }
+                11 => {
+                    if let Some(draft) = self.draft.take() {
+                        self.ui.offer_send(None);
+                        let ok = draft.confirm();
+                        self.ui.label("◉", "Golos");
+                        self.show(
+                            if ok {
+                                "Натиснуто кнопку надсилання. Перевірте чат."
+                            } else {
+                                "Надсилання не підтверджено. Перевірте чат."
+                            },
+                            !ok,
+                        )
                     }
                 }
                 7 => {
@@ -1080,9 +1199,21 @@ impl App {
         self.invalidate_candidate();
         match action {
             "save" => {
+                self.clear_draft();
                 let config: Config = serde_json::from_value(v["config"].clone())
                     .map_err(|_| "Некоректні налаштування")?;
                 config.validate()?;
+                if config.commands.enabled
+                    && config
+                        .commands
+                        .phrases
+                        .values()
+                        .any(|p| !p.trim().is_empty())
+                    && commands::model().is_none()
+                    && self.state.config.commands != config.commands
+                {
+                    return Err("Потрібні whisper-cli та ggml-base.bin".into());
+                }
                 if self.state.config != config {
                     self.watch = None;
                     let old = &self.state.config;

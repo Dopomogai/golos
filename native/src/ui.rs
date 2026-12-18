@@ -248,6 +248,7 @@ pub struct Ui {
     panel: Id,
     view: Id,
     button: Id,
+    confirm_item: Id,
     menu_titles: Vec<(Id, &'static str)>,
     english: bool,
     mark: Retained<AnyObject>,
@@ -341,6 +342,10 @@ impl Ui {
             button = msg_send![item, button];
         }
         let menu = new(class!(NSMenu));
+        let confirm_item: Id = msg_send![menu,addItemWithTitle:&*string(""),action:sel!(menu:),keyEquivalent:&*string("")];
+        let _: () = msg_send![confirm_item,setTag:11isize];
+        let _: () = msg_send![confirm_item,setTarget:delegate];
+        let _: () = msg_send![confirm_item,setHidden:true];
         for (i, title) in [
             "Відкрити тред",
             "Підключення",
@@ -387,6 +392,7 @@ impl Ui {
             panel,
             view,
             button,
+            confirm_item,
             menu_titles,
             english: false,
             mark: menu_mark(),
@@ -434,6 +440,25 @@ impl Ui {
             let _: () = msg_send![self.button,setImage:image];
             let _: () = msg_send![self.button,setTitle:&*string(title.trim_start_matches('◉'))];
             let _: () = msg_send![self.button,setToolTip:&*string(&crate::locale::notice(tip,self.english))];
+        }
+    }
+    pub fn offer_send(&self, target: Option<&crate::mac::Target>) {
+        unsafe {
+            if let Some(t) = target {
+                let action = if self.english {
+                    "Send draft"
+                } else {
+                    "Надіслати чернетку"
+                };
+                let title = t.title.split_whitespace().collect::<Vec<_>>().join(" ");
+                let label = format!(
+                    "{action} · {} · {}",
+                    t.name,
+                    title.chars().take(70).collect::<String>()
+                );
+                let _: () = msg_send![self.confirm_item,setTitle:&*string(&label)];
+            }
+            let _: () = msg_send![self.confirm_item,setHidden:target.is_none()];
         }
     }
     pub fn reveal(&self) {

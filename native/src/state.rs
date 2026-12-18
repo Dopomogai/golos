@@ -48,6 +48,7 @@ pub struct Config {
     pub handsfree: String,
     pub mode: String,
     pub skills: Vec<String>,
+    pub commands: crate::commands::Settings,
     pub terms: Vec<String>,
     pub pairs: Vec<[String; 2]>,
     pub learn: String,
@@ -74,6 +75,7 @@ impl Default for Config {
             handsfree: String::new(),
             mode: "clean".into(),
             skills: vec![],
+            commands: Default::default(),
             terms: vec!["Golos".into(), "Codex".into()],
             pairs: vec![],
             learn: "suggest".into(),
@@ -95,6 +97,7 @@ impl Default for Config {
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
+        self.commands.validate()?;
         if ![
             "helium",
             "openrouter",
@@ -165,6 +168,7 @@ impl Session {
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Row {
+    pub command: Option<crate::commands::Intent>,
     pub id: u64,
     pub app: String,
     pub provider: String,

@@ -24,10 +24,16 @@ impl Drop for Link {
 }
 impl Link {
     pub fn open(prior: Session) -> Result<Self> {
-        Self::connect(prior, false)
+        Self::connect(prior, "golos")
     }
     pub fn review(prompt: &str) -> Result<String> {
-        let mut link = Self::connect(Session::default(), true)?;
+        Self::isolated("reviewer", prompt)
+    }
+    pub fn edit(prompt: &str) -> Result<String> {
+        decode(&Self::isolated("editor", prompt)?)
+    }
+    fn isolated(agent: &str, prompt: &str) -> Result<String> {
+        let mut link = Self::connect(Session::default(), agent)?;
         let (result, text) = link.rpc(
             "session/prompt",
             json!({"sessionId":link.session.id, "prompt":[{"type":"text","text":prompt}]}),
@@ -37,11 +43,11 @@ impl Link {
         }
         Ok(text)
     }
-    fn connect(prior: Session, review: bool) -> Result<Self> {
-        let (folder, agent, rules) = if review {
-            ("Review", "reviewer", include_str!("reviewer.md"))
-        } else {
-            ("Keyboard", "golos", include_str!("keyboard.md"))
+    fn connect(prior: Session, agent: &str) -> Result<Self> {
+        let (folder, rules) = match agent {
+            "editor" => ("Editor", include_str!("editor.md")),
+            "reviewer" => ("Review", include_str!("reviewer.md")),
+            _ => ("Keyboard", include_str!("keyboard.md")),
         };
         let dir = root().join(folder);
         let profiles = dir.join(".agents/agents");
@@ -100,7 +106,7 @@ impl Link {
             "initialize",
             json!({"protocolVersion":1,"clientCapabilities":{}}),
         )?;
-        if !review && r["agentCapabilities"]["promptCapabilities"]["audio"] != true {
+        if agent == "golos" && r["agentCapabilities"]["promptCapabilities"]["audio"] != true {
             return Err("Ця версія agy не підтримує аудіо. Оновіть CLI.".into());
         }
         let data = if l.session.id.is_empty() {

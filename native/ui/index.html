@@ -681,7 +681,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 10</span>
+    <span id="version">0.4.0 · alpha 11</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -1050,6 +1050,7 @@
               esc(choices[r.provider]?.[0]) +
               " · " +
               esc(modes[r.mode]?.[0]) +
+              (r.command ? " · " + esc(commandLabels()[r.command] || "") : "") +
               " · " +
               (r.ms
                 ? (r.ms / 1000).toFixed(2) + tr(" с", " s")
@@ -1534,6 +1535,108 @@
         save()
       );
     }
+    function commandLabels() {
+      return {
+        done: tr("Завершити й вставити", "Finish and insert"),
+        cancel: tr("Скасувати запис", "Cancel recording"),
+        list: tr("Зробити списком", "Make a list"),
+        shorten: tr("Скоротити", "Shorten"),
+        english: tr("Перекласти англійською", "Translate to English"),
+        bold: tr("Жирний текст · Markdown", "Bold · Markdown"),
+        send: tr("Надіслати з підтвердженням", "Send with confirmation"),
+      };
+    }
+    function commandPanel() {
+      const v = c.commands,
+        labels = commandLabels();
+      const warning =
+        c.mode === "exact"
+          ? tr(
+              "У дослівному режимі команди вимкнені.",
+              "Commands are disabled in Verbatim mode.",
+            )
+          : !state.commandReady
+            ? tr(
+                "Для фраз потрібні whisper-cli і ggml-base.bin у папці моделей.",
+                "Voice phrases require whisper-cli and ggml-base.bin in the models folder.",
+              )
+            : "";
+      return card(
+        '<div class="between"><h2>' +
+          tr("Голосові команди", "Voice commands") +
+          "</h2>" +
+          tag(tr("Без утримання", "Hands-free"), "") +
+          "</div>" +
+          '<label class="line"><div>' +
+          tr("Розпізнавати команди на Mac", "Recognize commands on this Mac") +
+          '<p class="hint">' +
+          tr(
+            "Після переходу в режим без утримання зробіть паузу на секунду, скажіть команду окремо й зачекайте. Звичайне утримання клавіші працює як завжди.",
+            "In hands-free mode, pause for a second, say a command on its own and wait. Holding the key still gives regular dictation.",
+          ) +
+          '</p></div><input type="checkbox" data-voice="enabled" ' +
+          (v.enabled ? "checked" : "") +
+          "></label>" +
+          (warning ? '<p class="notice">' + warning + "</p>" : "") +
+          '<div class="grid"><label>' +
+          tr("Мова команд", "Command language") +
+          '<select data-voice="en">' +
+          options(
+            { uk: tr("Українська", "Ukrainian"), en: "English" },
+            v.en ? "en" : "uk",
+          ) +
+          "</select></label>" +
+          "<label>" +
+          tr("Завершувати після тиші", "Finish after silence") +
+          '<select data-voice="silence">' +
+          options(
+            {
+              0: tr("Вимкнено", "Off"),
+              3: tr("3 секунди", "3 seconds"),
+              5: tr("5 секунд", "5 seconds"),
+              8: tr("8 секунд", "8 seconds"),
+            },
+            String(v.silence),
+          ) +
+          "</select></label></div>" +
+          '<p class="hint">' +
+          tr(
+            "Від 2 до 7 слів. Очистіть поле, щоб вимкнути дію. Тиша лише завершує запис.",
+            "Use 2–7 words. Clear a field to disable that action. Silence only ends the recording.",
+          ) +
+          "</p>" +
+          '<div class="grid">' +
+          Object.entries(labels)
+            .map(([id, label]) => {
+              const editor = ["list", "shorten", "english"].includes(id);
+              return (
+                "<label>" +
+                label +
+                (editor ? " · Helium" : "") +
+                '<input type="text" autocomplete="off" maxlength="64" data-phrase="' +
+                id +
+                '" value="' +
+                esc(v.phrases[id] || "") +
+                '" ' +
+                (editor && c.provider !== "helium" ? "disabled" : "") +
+                "></label>"
+              );
+            })
+            .join("") +
+          "</div>" +
+          "<small>" +
+          tr(
+            "Редагування Helium використовує окремий запит з текстом чернетки. Для надсилання оберіть ↗ у меню Golos протягом 15 секунд. Якщо кнопку або вікно не вдалося перевірити, надішліть вручну. У вправі нічого не надсилається.",
+            "Helium edits use a separate request with the draft text. To send, confirm from the ↗ Golos menu within 15 seconds. If the button or window cannot be verified, send manually. Practice never sends a message.",
+          ) +
+          "</small>" +
+          '<div class="row">' +
+          btn("preset", tr("Типові фрази", "Reset phrases"), "ghost") +
+          btn("setup", tr("Перейти до вправи", "Go to practice"), "ghost") +
+          "</div>",
+        "commands",
+      );
+    }
     function skills() {
       return (
         title(
@@ -1555,6 +1658,7 @@
           )
           .join("") +
         "</section><br>" +
+        commandPanel() +
         card(
           "<h2>" +
             tr("Ваші правила", "Your rules") +
@@ -1897,6 +2001,28 @@
       $("dialog").showModal();
     }
     document.addEventListener("input", (e) => {
+      const { voice, phrase } = e.target.dataset;
+      if (phrase) {
+        c.commands.phrases[phrase] = e.target.value;
+        dirty = true;
+        return;
+      }
+      if (voice) {
+        const v = c.commands;
+        if (voice === "enabled") v.enabled = e.target.checked;
+        if (voice === "silence") v.silence = Number(e.target.value);
+        if (voice === "en") {
+          const next = e.target.value === "en";
+          const presets = state.presets[Number(v.en)];
+          for (const key in presets)
+            if (v.phrases[key] === presets[key])
+              v.phrases[key] = state.presets[Number(next)][key];
+          v.en = next;
+          render();
+        }
+        dirty = true;
+        return;
+      }
       let k = e.target.dataset.field;
       if (!k) return;
       let el = e.target,
@@ -1946,6 +2072,21 @@
         send("language", { english });
         return;
       }
+      if (a === "preset") {
+        ask(
+          tr("Відновити типові фрази?", "Restore default phrases?"),
+          tr(
+            "Власні фрази буде замінено.",
+            "Your custom phrases will be replaced.",
+          ),
+          () => {
+            c.commands.phrases = { ...state.presets[Number(c.commands.en)] };
+            dirty = true;
+            render();
+          },
+        );
+        return;
+      }
       if (a === "permission") {
         requested.add(id);
         send(a, { kind: id });
@@ -1975,6 +2116,40 @@
         return;
       }
       if (a === "save") {
+        const vocal = c.commands;
+        const keys = Object.values(vocal.phrases)
+          .filter((t) => t.trim())
+          .map((t) =>
+            (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(" "),
+          );
+        if (
+          keys.some(
+            (t) => t.split(" ").length < 2 || t.split(" ").length > 7,
+          ) ||
+          new Set(keys).size !== keys.length ||
+          (vocal.enabled && !keys.length && !vocal.silence)
+        ) {
+          ask(
+            tr("Перевірте команди", "Check commands"),
+            tr(
+              "Кожна фраза має містити від 2 до 7 слів і не повторюватися. Вкажіть фразу або час тиші.",
+              "Use unique phrases of 2–7 words. Set a phrase or a silence timer.",
+            ),
+            () => {},
+          );
+          return;
+        }
+        if (vocal.enabled && keys.length && !state.commandReady) {
+          ask(
+            tr("Локальне розпізнавання", "Local recognition"),
+            tr(
+              "Для фраз потрібні whisper-cli і ggml-base.bin.",
+              "Install whisper-cli and ggml-base.bin for voice phrases.",
+            ),
+            () => {},
+          );
+          return;
+        }
         if (c.key === c.handsfree) {
           ask(
             tr("Конфлікт клавіш", "Shortcut conflict"),

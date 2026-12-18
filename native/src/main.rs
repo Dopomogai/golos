@@ -1,6 +1,7 @@
 mod acp;
 mod app;
 mod audio;
+mod commands;
 mod locale;
 mod mac;
 mod provider;
