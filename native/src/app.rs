@@ -197,6 +197,7 @@ struct App {
     hide: u64,
     last_check: u64,
     was_listening: bool,
+    permissions: Value,
     last_active: u64,
     started: u64,
     watch: Option<Watch>,
@@ -223,7 +224,8 @@ pub fn start(state: State, smoke: bool) {
     if !benchmarking() {
         IMMEDIATE.set(true)
     }
-    let ui = unsafe { Ui::init(smoke) };
+    let mut ui = unsafe { Ui::init(smoke) };
+    ui.language(state.english);
     let probe = (smoke && state.ready).then(Probe::default);
     mac::configure(&state.config.key, &state.config.handsfree);
     let tap = if smoke {
@@ -248,6 +250,7 @@ pub fn start(state: State, smoke: bool) {
             hide: 0,
             last_check: 0,
             was_listening: false,
+            permissions: mac::permissions(),
             last_active: now(),
             started: now(),
             watch: None,
@@ -303,7 +306,14 @@ impl App {
         data["models"] = json!(self.models);
         data["agy"] = json!(crate::find_bin("agy", "GOLOS_AGY").is_some());
         data["whisper"] = json!(crate::find_bin("whisper-cli", "GOLOS_WHISPER").is_some());
-        data["notice"] = json!(self.last_notice);
+        data["notice"] = json!(crate::locale::notice(&self.last_notice, self.state.english));
+        if self.state.english {
+            for row in data["rows"].as_array_mut().unwrap() {
+                if let Some(e) = row["error"].as_str().filter(|e| !e.is_empty()) {
+                    row["error"] = json!(crate::locale::notice(e, true));
+                }
+            }
+        }
         data["busy"] = json!(self.busy);
         self.ui.js(&format!("receive({data})"))
     }
@@ -474,7 +484,10 @@ impl App {
             match ev {
                 Event::Update(result) => {
                     let (text, newer) = result.unwrap_or_else(|msg| (msg, false));
-                    self.ui.js(&format!("releaseInfo({},{newer})", json!(text)));
+                    self.ui.js(&format!(
+                        "releaseInfo({},{newer})",
+                        json!(crate::locale::notice(&text, self.state.english))
+                    ));
                 }
                 Event::Captured(result) => self.captured(result),
                 Event::Done(r, s) => self.done(*r, s),
@@ -529,7 +542,13 @@ impl App {
                 self.tap = mac::tap()
             }
             let listening = mac::check(self.tap);
-            if !self.ui.smoke && listening != self.was_listening {
+            // The privacy panel may change grants without a new key event.
+            if !self.ui.smoke
+                && self.mic.is_none()
+                && !self.busy
+                && (listening != self.was_listening || self.permissions != mac::permissions())
+            {
+                self.permissions = mac::permissions();
                 self.was_listening = listening;
                 self.sync();
             }
@@ -985,7 +1004,7 @@ impl App {
             self.sync();
             if !self.state.ready
                 || self.probe.is_some()
-                || (!self.ui.smoke && !mac::check(self.tap))
+                || (!self.ui.smoke && (!mac::check(self.tap) || self.permissions["mic"] != true))
             {
                 self.ui.open("setup")
             } else if !self.ui.smoke {
@@ -1030,6 +1049,12 @@ impl App {
             return Ok(());
         }
         if action == "rendered" {
+            return Ok(());
+        }
+        if action == "language" {
+            self.state.english = v["english"].as_bool().ok_or("Invalid language")?;
+            self.ui.language(self.state.english);
+            self.persist();
             return Ok(());
         }
         if self.busy || self.mic.is_some() {
@@ -1157,15 +1182,30 @@ impl App {
                 self.sync();
                 return Ok(());
             }
-            "permission" => {
-                if mac::request(v["kind"].as_str().unwrap_or("")) {
+            "revealApp" => {
+                if let Ok(exe) = std::env::current_exe() {
+                    if let Some(app) = exe
+                        .ancestors()
+                        .nth(3)
+                        .filter(|a| a.extension().is_some_and(|e| e == "app"))
+                    {
+                        let _ = std::process::Command::new("/usr/bin/open")
+                            .arg("-R")
+                            .arg(app)
+                            .spawn();
+                    }
+                }
+            }
+            "permission" | "privacy" => {
+                if action == "permission" && mac::request(v["kind"].as_str().unwrap_or("")) {
                     return Ok(());
                 }
                 let section = match v["kind"].as_str() {
                     Some("ax") => "Accessibility",
                     Some("mic") => "Microphone",
                     Some("screen") => "ScreenCapture",
-                    _ => "ListenEvent",
+                    Some("keys") => "ListenEvent",
+                    _ => return Err("Invalid permission".into()),
                 };
                 open(&format!(
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_{section}"

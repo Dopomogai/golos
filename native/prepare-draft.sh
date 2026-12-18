@@ -38,7 +38,7 @@ cat > "$out/RELEASE-NOTES.md" <<NOTES
 
 Завершіть попередній Golos. Перетягніть застосунок до Applications. Збірка без Developer ID та нотаризації. Gatekeeper може заблокувати запуск. Залиште захист увімкненим і перевірте [вказівки Apple](https://support.apple.com/en-us/102445).
 
-У «Як почати» надайте дозволи, перезапустіть застосунок і виберіть підключення. Для Gemini Helium Low окремо встановіть [Google Antigravity CLI](https://antigravity.google/docs/install/?tab=cli), запустіть \`agy\` і увійдіть. Обліковий запис повинен мати доступ до моделі, а CLI підтримувати аудіо. Хмарне диктування передає звук сервісу. Для локальної роботи потрібен Whisper з моделлю.
+Кнопка EN або УКР у верхній панелі змінює мову інтерфейсу. У «Як почати» натисніть «Надати доступ» і підтвердьте запит у macOS. Якщо Golos немає у списку, натисніть «Показати у Finder» та перетягніть програму до списку. Виберіть підключення. Для Gemini Helium Low окремо встановіть [Google Antigravity CLI](https://antigravity.google/docs/install/?tab=cli), запустіть \`agy\` і увійдіть. Обліковий запис повинен мати доступ до моделі, а CLI підтримувати аудіо. Хмарне диктування передає звук сервісу. Для локальної роботи потрібен Whisper з моделлю.
 
 ## English
 
@@ -46,7 +46,7 @@ This is a test build for Apple silicon. Download \`$dmg\` and \`SHA256SUMS.txt\`
 
 Quit the previous Golos and drag the app to Applications. This build lacks a Developer ID signature and notarization. Gatekeeper may block it. Keep protections on and check [Apple’s guidance](https://support.apple.com/en-us/102445).
 
-Grant permissions in Як почати (Get started), restart and select a provider. For Gemini Helium Low, install [Google Antigravity CLI](https://antigravity.google/docs/install/?tab=cli) separately, run \`agy\` and sign in. Your account needs model access and the CLI must support audio. Cloud dictation sends audio to the provider. Local use requires Whisper and a model.
+Select EN in the top bar to switch to English. In Get started, select Allow access and approve the macOS prompt. If Golos is missing, select Show in Finder and drag the app into the list. Choose a provider. For Gemini Helium Low, install [Google Antigravity CLI](https://antigravity.google/docs/install/?tab=cli) separately, run \`agy\` and sign in. Your account needs model access and the CLI must support audio. Cloud dictation sends audio to the provider. Local use requires Whisper and a model.
 
 ## Licensing
 

@@ -246,6 +246,8 @@ pub struct Ui {
     panel: Id,
     view: Id,
     button: Id,
+    menu_titles: Vec<(Id, &'static str)>,
+    english: bool,
     mark: Retained<AnyObject>,
     phase: u8,
     start: u64,
@@ -311,6 +313,7 @@ impl Ui {
         let _: Id = msg_send![menus,addItemWithTitle:&*string("Golos"),action:sel!(noop:),keyEquivalent:&*string("")];
         let parent: Id = msg_send![menus,addItemWithTitle:&*string("Редагувати"),action:sel!(noop:),keyEquivalent:&*string("")];
         let _: () = msg_send![parent,setSubmenu:edit];
+        let mut menu_titles = vec![(parent, "Редагувати")];
         for (title, selector, key) in [
             ("Скасувати", sel!(undo:), "z"),
             ("Вирізати", sel!(cut:), "x"),
@@ -319,7 +322,8 @@ impl Ui {
             ("Виділити все", sel!(selectAll:), "a"),
             ("Закрити", sel!(performClose:), "w"),
         ] {
-            let _: Id = msg_send![edit,addItemWithTitle:&*string(title),action:selector,keyEquivalent:&*string(key)];
+            let it: Id = msg_send![edit,addItemWithTitle:&*string(title),action:selector,keyEquivalent:&*string(key)];
+            menu_titles.push((it, title));
         }
         let _: () = msg_send![app,setMainMenu:menus];
         let mut button = null_mut();
@@ -348,6 +352,7 @@ impl Ui {
         .enumerate()
         {
             let it: Id = msg_send![menu,addItemWithTitle:&*string(title), action:sel!(menu:), keyEquivalent:&*string(if i==9{"q"}else{""})];
+            menu_titles.push((it, *title));
             let _: () = msg_send![it,setTag:i as isize];
             let _: () = msg_send![it,setTarget:delegate];
         }
@@ -376,6 +381,8 @@ impl Ui {
             panel,
             view,
             button,
+            menu_titles,
+            english: false,
             mark: menu_mark(),
             phase: 0,
             start: 0,
@@ -391,6 +398,23 @@ impl Ui {
         ui.label("◉", "Golos · налаштування диктування");
         ui
     }
+    pub fn language(&mut self, english: bool) {
+        if self.english == english {
+            return;
+        }
+        self.english = english;
+        for &(item, title) in &self.menu_titles {
+            unsafe {
+                let _: () =
+                    msg_send![item,setTitle:&*string(crate::locale::message(title,english))];
+            }
+        }
+        if !self.button.is_null() {
+            unsafe {
+                let _: () = msg_send![self.button,setToolTip:&*string(crate::locale::message("Golos · налаштування диктування",english))];
+            }
+        }
+    }
     pub fn label(&mut self, title: &str, tip: &str) {
         if self.button.is_null() {
             return;
@@ -403,7 +427,7 @@ impl Ui {
             };
             let _: () = msg_send![self.button,setImage:image];
             let _: () = msg_send![self.button,setTitle:&*string(title.trim_start_matches('◉'))];
-            let _: () = msg_send![self.button,setToolTip:&*string(tip)];
+            let _: () = msg_send![self.button,setToolTip:&*string(&crate::locale::notice(tip,self.english))];
         }
     }
     pub fn reveal(&self) {
@@ -627,7 +651,11 @@ fn demo_frames() {
         }
     }
     std::fs::write(
-        "../dist/preview/frames.json",
+        if std::env::var_os("GOLOS_DEMO_EN").is_some() {
+            "../dist/preview-en/frames.json"
+        } else {
+            "../dist/preview/frames.json"
+        },
         serde_json::to_vec(&frames).unwrap(),
     )
     .unwrap();

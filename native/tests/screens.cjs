@@ -4,7 +4,8 @@ const { chromium } = require("playwright-core"),
   path = require("node:path"),
   { pathToFileURL } = require("node:url"),
   assert = require("node:assert/strict");
-const out = path.resolve("../dist/preview"),
+const en = process.argv.includes("--en");
+const out = path.resolve(en ? "../dist/preview-en" : "../dist/preview"),
   { turns } = require("./acp-sample.json");
 const shot = (p) => path.join(out, p + ".png");
 const fixture = {
@@ -65,6 +66,26 @@ const fixture = {
       : { status: "compact" },
   ),
 };
+if (en) {
+  fixture.english = true;
+  fixture.config.skills = [
+    "Keep the original spelling of app names.",
+    "Put short commands in quotes.",
+  ];
+  fixture.config.pairs = [["Healium", "Helium"]];
+  fixture.suggestions[0].pair = ["Tower sit", "Tower seat"];
+  Object.assign(fixture.rows[0], {
+    app: "Notes",
+    text: "Remind me about the team meeting on Friday at 10:00 in the morning.",
+  });
+  Object.assign(fixture.rows[1], {
+    text: "Any news about the Tower sit?",
+    edit: "Any news about the Tower seat?",
+    edit_source: "field",
+  });
+  fixture.rows[3].text =
+    "Can you summarize the changes to Golos and list the next steps?";
+}
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const browser = await chromium.launch({
@@ -101,6 +122,44 @@ const fixture = {
         .locator('[data-a="' + a + '"]')
         .first()
         .click({ timeout: 2200 });
+    await click("language");
+    assert.deepEqual(await p.evaluate(() => events.at(-1)), {
+      action: "language",
+      english: !en,
+    });
+    await click("language");
+    await click("skills");
+    const rule = p.locator('[data-field="skills"]');
+    await rule.fill("Golos · Привіт!");
+    await click("language");
+    assert.equal(await rule.inputValue(), "Golos · Привіт!");
+    await click("language");
+    await click("save");
+    assert.equal(
+      (await p.evaluate(() => events.at(-1))).config.language,
+      "auto",
+    );
+    await p.evaluate((f) => {
+      f.permissions = { mic: false, ax: false, keys: false };
+      f.listening = false;
+      receive(f);
+      go("setup");
+    }, fixture);
+    for (const kind of ["ax", "keys", "mic"]) {
+      await p.locator('[data-a="permission"][data-id="' + kind + '"]').click();
+      assert.deepEqual(await p.evaluate(() => events.at(-1)), {
+        action: "permission",
+        kind,
+      });
+      assert(
+        await p
+          .locator('[data-a="privacy"][data-id="' + kind + '"]')
+          .isVisible(),
+      );
+    }
+    await click("revealApp");
+    assert.equal((await p.evaluate(() => events.at(-1))).action, "revealApp");
+    await p.evaluate((f) => receive(f), fixture);
     for (let width of [960, 790]) {
       await p.setViewportSize({ width, height: width === 960 ? 660 : 550 });
       for (let name of [
@@ -150,6 +209,18 @@ const fixture = {
           ],
           name + " portal and office styles",
         );
+        if (en) {
+          assert.doesNotMatch(
+            await p.locator("main").innerText(),
+            /[а-яіїє]/iu,
+          );
+          if (name === "settings")
+            for (const key of ["turns", "idle", "sensitivity"])
+              assert.equal(
+                await p.locator('[data-field="' + key + '"]').count(),
+                1,
+              );
+        }
         if (width === 960)
           await p.screenshot({ path: shot(name), animations: "disabled" });
       }
@@ -173,7 +244,7 @@ const fixture = {
       receive(f);
       go("setup");
     }, fixture);
-    assert(await p.getByText(/не підключена/).count());
+    assert(await p.getByText(en ? /is inactive/ : /не підключена/).count());
     await p.evaluate((f) => receive(f), fixture);
     await click("skills");
     await p.locator('[data-id="exact"]').click();
@@ -182,7 +253,11 @@ const fixture = {
     await click("thread");
     await click("audio");
     assert.equal((await p.evaluate(() => events.at(-1))).action, "audio");
-    await p.locator("details").filter({has:p.locator('[data-a="removeAudio"]')}).locator("summary").click();
+    await p
+      .locator("details")
+      .filter({ has: p.locator('[data-a="removeAudio"]') })
+      .locator("summary")
+      .click();
     await click("removeAudio");
     await click("cancel");
     assert.equal((await p.evaluate(() => events.at(-1))).action, "audio");
@@ -197,10 +272,16 @@ const fixture = {
     await p.selectOption("#learn", "helium");
     assert(await p.locator("#reviewHint").isVisible());
     await click("save");
-    assert.equal((await p.evaluate(() => events.at(-1))).config.learn, "helium");
+    assert.equal(
+      (await p.evaluate(() => events.at(-1))).config.learn,
+      "helium",
+    );
     await p.selectOption("#learn", "instant");
     await click("save");
-    assert.equal((await p.evaluate(() => events.at(-1))).config.learn, "instant");
+    assert.equal(
+      (await p.evaluate(() => events.at(-1))).config.learn,
+      "instant",
+    );
     await click("approve");
     assert.equal((await p.evaluate(() => events.at(-1))).action, "approve");
     await click("providers");
@@ -239,7 +320,11 @@ const fixture = {
     assert.equal((await p.evaluate(() => events.at(-1))).action, "release");
     assert.equal(saved.handsfree, "f13");
     await click("dictionary");
-    assert.ok(await p.getByText(/Виправлено в треді/).count());
+    assert.ok(
+      await p
+        .getByText(en ? /Edited in the original field/ : /Виправлено в треді/)
+        .count(),
+    );
     assert.deepEqual(errors, []);
     console.log(
       "6 screens x 2 viewports, 6 providers, edit, approve and save OK",
@@ -255,8 +340,8 @@ const fixture = {
 <rect width="680" height="430" fill="#f4f1ea"/><rect width="680" height="50" fill="#2f3a8f"/>${logo}
 <rect x="26" y="80" width="628" height="233" stroke="#141413" fill="#faf8f3"/>
 <path fill="#e8cf3a" stroke="#1b1d22" stroke-width="3" d="M291 177H355V162H368V174H381V186H394V198H381V210H368V222H355V207H291Z"/>
-<text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">Перетягніть Golos до Applications</text>
-<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 7</text></svg>`;
+<text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">${en ? "Drag Golos into Applications" : "Перетягніть Golos до Applications"}</text>
+<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 8</text></svg>`;
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs

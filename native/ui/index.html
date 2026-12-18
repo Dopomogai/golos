@@ -672,7 +672,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 7</span>
+    <span id="version">0.4.0 · alpha 8</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -705,68 +705,128 @@
       window.webkit.messageHandlers.golos.postMessage(
         JSON.stringify({ action, ...extra }),
       );
-    const tabs = {
-      setup: "Як почати",
-      thread: "Тред",
-      dictionary: "Словник",
-      skills: "Навички",
-      providers: "Підключення",
-      settings: "Налаштування",
-    };
-    const choices = {
-      helium: ["Gemini Helium", "Вхід Google · Antigravity CLI"],
-      local: ["Локальний Whisper", "На цьому Mac · whisper.cpp"],
-      openrouter: ["OpenRouter", "Аудіомоделі · API-ключ"],
-      openai: ["OpenAI", "gpt-transcribe · API-ключ"],
-      gemini: ["Gemini API", "Helium · API-ключ Google"],
-      deepgram: ["Deepgram", "Nova-3 · API-ключ"],
-    };
-    const modes = {
-      clean: ["Чистий текст", "Прибрати обмовки, додати пунктуацію."],
-      exact: ["Дослівно", "Зберігати повтори, вигуки та слова-паразити."],
-      ai: ["Запит до AI", "Зберегти умови й запитання без відповіді."],
-      list: ["Список", "Виділити озвучені пункти на окремі рядки."],
-    };
-    const keyNames = {
-      fn: "fn",
-      option: "Правий ⌥",
-      command: "Правий ⌘",
-      control: "Правий ⌃",
-      f5: "F5",
-      f13: "F13",
-      f14: "F14",
-      f15: "F15",
-    };
-    const lockNames = {
-      "": "Клавіша + пробіл",
-      f5: "F5",
-      f13: "F13",
-      f14: "F14",
-      f15: "F15",
-    };
-    for (const [prefix, mods] of [
-      ["ca", "⌃ ⌥"],
-      ["cs", "⌃ ⇧"],
-    ]) {
-      for (const ch of "abcdefghijklmnopqrstuvwxyz") {
-        keyNames[prefix + ":" + ch] = lockNames[prefix + ":" + ch] =
-          mods + " " + ch.toUpperCase();
+    let english = false;
+    const tr = (uk, en) => (english ? en : uk);
+    let tabs, choices, modes, keyNames, lockNames;
+    function localize(value) {
+      english = !!value;
+      document.documentElement.lang = tr("uk", "en");
+      $("nav").setAttribute(
+        "aria-label",
+        tr("Розділи Golos", "Golos sections"),
+      );
+      $("dialog").querySelector("[data-a=cancel]").textContent = tr(
+        "Скасувати",
+        "Cancel",
+      );
+      tabs = {
+        setup: tr("Як почати", "Get started"),
+        thread: tr("Тред", "Thread"),
+        dictionary: tr("Словник", "Dictionary"),
+        skills: tr("Навички", "Skills"),
+        providers: tr("Підключення", "Connections"),
+        settings: tr("Налаштування", "Settings"),
+      };
+      choices = {
+        helium: [
+          "Gemini Helium",
+          tr(
+            "Вхід Google · Antigravity CLI",
+            "Google sign-in · Antigravity CLI",
+          ),
+        ],
+        local: [
+          tr("Локальний Whisper", "Local Whisper"),
+          tr("На цьому Mac · whisper.cpp", "On this Mac · whisper.cpp"),
+        ],
+        openrouter: [
+          "OpenRouter",
+          tr("Аудіомоделі · API-ключ", "Audio models · API key"),
+        ],
+        openai: [
+          "OpenAI",
+          tr("gpt-transcribe · API-ключ", "gpt-transcribe · API key"),
+        ],
+        gemini: [
+          "Gemini API",
+          tr("Helium · API-ключ Google", "Helium · Google API key"),
+        ],
+        deepgram: ["Deepgram", tr("Nova-3 · API-ключ", "Nova-3 · API key")],
+      };
+      modes = {
+        clean: [
+          tr("Чистий текст", "Clean text"),
+          tr(
+            "Прибрати обмовки, додати пунктуацію.",
+            "Remove false starts and add punctuation.",
+          ),
+        ],
+        exact: [
+          tr("Дослівно", "Verbatim"),
+          tr(
+            "Зберігати повтори, вигуки та слова-паразити.",
+            "Keep repetitions, interjections and filler words.",
+          ),
+        ],
+        ai: [
+          tr("Запит до AI", "AI prompt"),
+          tr(
+            "Зберегти умови й запитання без відповіді.",
+            "Preserve instructions and questions without answering them.",
+          ),
+        ],
+        list: [
+          tr("Список", "List"),
+          tr(
+            "Виділити озвучені пункти на окремі рядки.",
+            "Put each spoken item on a separate line.",
+          ),
+        ],
+      };
+      keyNames = {
+        fn: "fn",
+        option: tr("Правий ⌥", "Right ⌥"),
+        command: tr("Правий ⌘", "Right ⌘"),
+        control: tr("Правий ⌃", "Right ⌃"),
+        f5: "F5",
+        f13: "F13",
+        f14: "F14",
+        f15: "F15",
+      };
+      lockNames = {
+        "": tr("Клавіша + пробіл", "Shortcut + Space"),
+        f5: "F5",
+        f13: "F13",
+        f14: "F14",
+        f15: "F15",
+      };
+      for (const [prefix, mods] of [
+        ["ca", "⌃ ⌥"],
+        ["cs", "⌃ ⇧"],
+      ]) {
+        for (const ch of "abcdefghijklmnopqrstuvwxyz") {
+          keyNames[prefix + ":" + ch] = lockNames[prefix + ":" + ch] =
+            mods + " " + ch.toUpperCase();
+        }
       }
     }
+    localize(false);
     const keyPanel = () =>
       '<div class="grid">' +
-      select("key", "Утримувати для запису", keyNames) +
-      select("handsfree", "Без утримання", lockNames) +
+      select("key", tr("Утримувати для запису", "Hold to record"), keyNames) +
+      select("handsfree", tr("Без утримання", "Hands-free"), lockNames) +
       "</div>";
     const elapsed = (us) =>
       us == null
-        ? "Немає даних"
-        : (us / 1000).toLocaleString("uk", { maximumFractionDigits: 2 }) +
-          " мс";
+        ? tr("Немає даних", "Unavailable")
+        : (us / 1000).toLocaleString(document.documentElement.lang, {
+            maximumFractionDigits: 2,
+          }) + tr(" мс", " ms");
     const sourceName = (r) =>
-      ({ field: "Правка у полі", thread: "Виправлено в треді" })[
-        r?.edit_source
-      ] || "Джерело невідоме";
+      ({
+        field: tr("Правка у полі", "Edited in the original field"),
+        thread: tr("Виправлено в треді", "Edited in Thread"),
+      })[r?.edit_source] || tr("Джерело невідоме", "Unknown source");
     function evidence(s) {
       const row = state.rows.find((r) => r.id === s.examples.at(-1));
       return (
@@ -839,7 +899,9 @@
       (c[k] ? "checked" : "") +
       "></label>";
     const save = () =>
-      '<div class="foot">' + btn("save", "Зберегти", "main") + "</div>";
+      '<div class="foot">' +
+      btn("save", tr("Зберегти", "Save"), "main") +
+      "</div>";
     const wave = () =>
       '<div class="wave">' +
       Array.from(
@@ -855,9 +917,23 @@
       ).join("") +
       "</div>";
     const hero = () =>
-      '<div class="hero"><div><h2>Утримуйте <kbd>' +
+      '<div class="hero">' +
+      "<div>" +
+      "<h2>" +
+      tr("Утримуйте ", "Hold ") +
+      "<kbd>" +
       esc(keyNames[c.key]) +
-      '</kbd> і говоріть</h2><p>Відпустіть клавішу, щоб вставити текст біля курсора.</p></div><div class="wings" aria-hidden="true">' +
+      ("</kbd>" +
+        tr(" і говоріть", " and speak") +
+        "</h2>" +
+        "<p>" +
+        tr(
+          "Відпустіть клавішу, щоб вставити текст біля курсора.",
+          "Release the key to insert text at the cursor.",
+        ) +
+        "</p>" +
+        "</div>" +
+        '<div class="wings" aria-hidden="true">') +
       wave() +
       '<div class="camera"></div>' +
       wave() +
@@ -882,11 +958,14 @@
                 tag("● &nbsp;Helium Low", "ok") +
                 "<b>" +
                 (c.per_app
-                  ? "Окремий тред · " +
-                    esc(state.active_app || "очікує диктування")
-                  : "Спільний тред") +
+                  ? tr("Окремий тред · ", "App thread · ") +
+                    esc(
+                      state.active_app ||
+                        tr("очікує диктування", "waiting for dictation"),
+                    )
+                  : tr("Спільний тред", "Shared thread")) +
                 "</b></div>" +
-                btn("compact", "Стиснути", "ghost") +
+                btn("compact", tr("Стиснути", "Compact"), "ghost") +
                 "</div>" +
                 (size && used != null
                   ? '<div class="progress"><div style="width:' +
@@ -895,18 +974,21 @@
                   : "") +
                 '<div class="between"><small>' +
                 (state.session.id
-                  ? "Сесія " +
+                  ? tr("Сесія ", "Session ") +
                     esc(state.session.id.slice(0, 8)) +
-                    " · Фраз у сесії — " +
+                    tr(" · Фраз у сесії — ", " · Phrases in session · ") +
                     state.session.turns
-                  : "Нова сесія після першої фрази") +
+                  : tr(
+                      "Нова сесія після першої фрази",
+                      "A session starts with your first phrase",
+                    )) +
                 "</small><small>" +
                 (size && used != null
-                  ? used.toLocaleString("uk") +
+                  ? used.toLocaleString(document.documentElement.lang) +
                     " / " +
-                    size.toLocaleString("uk") +
-                    " токенів"
-                  : "Токени · Немає даних") +
+                    size.toLocaleString(document.documentElement.lang) +
+                    tr(" токенів", " tokens")
+                  : tr("Токени · Немає даних", "Tokens · Unavailable")) +
                 "</small></div>",
             )
           : "";
@@ -918,24 +1000,30 @@
             return (
               '<p class="sub">↻ &nbsp;' +
               (r.status === "compact"
-                ? "Контекст оновлено · словник збережено"
-                : "Почато новий контекст") +
+                ? tr(
+                    "Контекст оновлено · словник збережено",
+                    "Context refreshed · dictionary preserved",
+                  )
+                : tr("Почато новий контекст", "Started a new context")) +
               "</p>"
             );
-          let stamp = new Date(r.id).toLocaleString("uk", {
-            day: "numeric",
-            month: "short",
-            hour: "2-digit",
-            minute: "2-digit",
-          });
+          let stamp = new Date(r.id).toLocaleString(
+            document.documentElement.lang,
+            {
+              day: "numeric",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            },
+          );
           let status =
             {
-              inserted: "Вставлено",
-              retry: "Відновлено",
-              cancelled: "Скасовано",
-              error: "Не вставлено",
-              sample: "Тест WAV",
-            }[r.status] || "Текст";
+              inserted: tr("Вставлено", "Inserted"),
+              retry: tr("Відновлено", "Recovered"),
+              cancelled: tr("Скасовано", "Cancelled"),
+              error: tr("Не вставлено", "Not inserted"),
+              sample: tr("Тест WAV", "Sample WAV"),
+            }[r.status] || tr("Текст", "Text");
           return card(
             '<div class="between"><div class="row"><b>' +
               esc(r.app) +
@@ -954,32 +1042,51 @@
               " · " +
               esc(modes[r.mode]?.[0]) +
               " · " +
-              (r.ms ? (r.ms / 1000).toFixed(2) + " с" : "Немає даних") +
+              (r.ms
+                ? (r.ms / 1000).toFixed(2) + tr(" с", " s")
+                : tr("Немає даних", "Unavailable")) +
               '</small><div class="row">' +
               (r.text
-                ? btn("fix", "Виправити", "ghost", r.id) +
-                  btn("copy", "Копіювати", "ghost", r.id)
+                ? btn("fix", tr("Виправити", "Edit"), "ghost", r.id) +
+                  btn("copy", tr("Копіювати", "Copy"), "ghost", r.id)
                 : "") +
               (r.audio
-                ? btn("audio", "Слухати WAV", "ghost", r.id) +
-                  btn("retry", "Повторити", "ghost", r.id)
+                ? btn("audio", tr("Слухати WAV", "Play WAV"), "ghost", r.id) +
+                  btn("retry", tr("Повторити", "Retry"), "ghost", r.id)
                 : "") +
-              "</div></div><details><summary>Деталі</summary>Текстовий контекст " +
+              ("</div>" +
+                "</div>" +
+                "<details>" +
+                "<summary>" +
+                tr("Деталі", "Details") +
+                "</summary>" +
+                tr("Текстовий контекст ", "Text context ")) +
               (r.context ? "✓" : "—") +
-              " · Знімок " +
+              tr(" · Знімок ", " · Screenshot ") +
               (r.screen ? "✓" : "—") +
-              " · Сесія " +
+              tr(" · Сесія ", " · Session ") +
               esc(r.session || "—") +
-              "<p>Реакція клавіші · " +
+              ("<p>" + tr("Реакція клавіші · ", "Key response · ")) +
               elapsed(r.trigger_us) +
-              "<br>До першого буфера мікрофона · " +
+              ("<br>" +
+                tr(
+                  "До першого буфера мікрофона · ",
+                  "First microphone buffer · ",
+                )) +
               elapsed(r.first_us) +
               "</p>" +
-              (r.audio ? btn("removeAudio", "Видалити аудіо", "danger", r.id) : "") +
+              (r.audio
+                ? btn(
+                    "removeAudio",
+                    tr("Видалити аудіо", "Delete audio"),
+                    "danger",
+                    r.id,
+                  )
+                : "") +
               (r.edit
                 ? "<p>" +
                   esc(sourceName(r)) +
-                  "<br>Було · " +
+                  ("<br>" + tr("Було · ", "Original · ")) +
                   esc(r.text) +
                   "</p>"
                 : "") +
@@ -990,9 +1097,12 @@
         .join("");
       return (
         title(
-          "Тред",
-          "Ваші диктування й виправлення на цьому Mac",
-          btn("reset", "Новий контекст"),
+          tr("Тред", "Thread"),
+          tr(
+            "Виправляйте в полі вставки або тут",
+            "Edit in the original field or here",
+          ),
+          btn("reset", tr("Новий контекст", "New context")),
         ) +
         (state.rows.length ? "" : hero()) +
         meta +
@@ -1000,9 +1110,18 @@
           card(
             "<h3>" +
               (c.history
-                ? "Тут з’явиться перше диктування"
-                : "Збереження історії вимкнено") +
-              '</h3><p class="hint">Для проби відкрийте «Як почати». Записи та текст можна вимкнути в налаштуваннях.</p>',
+                ? tr(
+                    "Тут з’явиться перше диктування",
+                    "Your first dictation will appear here",
+                  )
+                : tr("Збереження історії вимкнено", "History is off")) +
+              ("</h3>" +
+                '<p class="hint">' +
+                tr(
+                  "Для проби відкрийте «Як почати». Записи та текст можна вимкнути в налаштуваннях.",
+                  "Try it in Get started. You can turn off audio and text storage in Settings.",
+                ) +
+                "</p>"),
             "empty",
           ))
       );
@@ -1010,48 +1129,115 @@
     function keyStatus() {
       const key = esc(keyNames[state.config.key]);
       if (!state.permissions.ax)
-        return "Для " + key + " потрібна «Доступність»";
+        return (
+          tr("Для ", "Shortcut ") +
+          key +
+          tr(" потрібна «Доступність»", " requires Accessibility")
+        );
       if (!state.listening)
         return (
-          "Клавіша " +
+          tr("Клавіша ", "Shortcut ") +
           key +
-          " не підключена. Перевірте дозволи й перезапустіть Golos."
+          tr(
+            " не підключена. Перевірте дозволи й перезапустіть Golos.",
+            " is inactive. Check permissions and restart Golos.",
+          )
         );
       if (!state.permissions.mic)
-        return "Клавіша " + key + " підключена. Дозвольте мікрофон.";
+        return (
+          tr("Клавіша ", "Shortcut ") +
+          key +
+          tr(
+            " підключена. Дозвольте мікрофон.",
+            " is active. Allow microphone access.",
+          )
+        );
       if (!state.ready)
-        return "Клавіша " + key + " підключена. Збережіть підключення.";
-      return "Клавіша " + key + " підключена";
+        return (
+          tr("Клавіша ", "Shortcut ") +
+          key +
+          tr(
+            " підключена. Збережіть підключення.",
+            " is active. Save your connection.",
+          )
+        );
+      return (
+        tr("Клавіша ", "Shortcut ") + key + tr(" підключена", " is active")
+      );
+    }
+    const requested = new Set();
+    function permissionButton(k) {
+      return requested.has(k)
+        ? btn("privacy", tr("Відкрити параметри", "Open Settings"), "", k)
+        : btn("permission", tr("Надати доступ", "Allow access"), "", k);
     }
     function setup() {
       let p = state.permissions;
       return (
-        title("Як почати", keyStatus()) +
+        title(tr("Як почати", "Get started"), keyStatus()) +
         hero() +
         card(keyPanel()) +
         card(
           [
-            ["mic", "Мікрофон", "Записує звук, поки ви диктуєте."],
+            [
+              "mic",
+              tr("Мікрофон", "Microphone"),
+              tr(
+                "Записує звук, поки ви диктуєте.",
+                "Records audio while you dictate.",
+              ),
+            ],
             [
               "keys",
-              "Моніторинг вводу",
-              "Розпізнає клавішу в інших програмах.",
+              tr("Моніторинг вводу", "Input Monitoring"),
+              tr(
+                "Розпізнає клавішу в інших програмах.",
+                "Detects your shortcut in other apps.",
+              ),
             ],
-            ["ax", "Доступність", "Вставляє текст у вибране поле."],
+            [
+              "ax",
+              tr("Доступність", "Accessibility"),
+              tr(
+                "Вставляє текст у вибране поле.",
+                "Inserts text into the selected field.",
+              ),
+            ],
           ]
             .map(([k, h, d], i) =>
               line(
                 h,
                 d,
                 p[k]
-                  ? tag("✓ Дозволено", "ok")
-                  : btn("permission", "Надати доступ", "", k),
+                  ? tag(tr("✓ Дозволено", "✓ Allowed"), "ok")
+                  : permissionButton(k),
                 i + 1,
               ),
             )
             .join("") +
-            '<div class="between"><small>Якщо fn запускає диктування macOS, виберіть іншу клавішу або змініть скорочення у параметрах клавіатури.</small>' +
-            btn("refresh", "Перевірити", "ghost") +
+            (!p.mic || !p.keys || !p.ax
+              ? '<div class="between">' +
+                "<small>" +
+                tr(
+                  "Увімкніть Golos із жовтим мікрофоном у системному списку. Якщо його немає, перетягніть програму з Finder.",
+                  "Enable Golos with the yellow microphone. If it’s missing, drag the app from Finder into the list.",
+                ) +
+                "</small>" +
+                btn(
+                  "revealApp",
+                  tr("Показати у Finder", "Show in Finder"),
+                  "ghost",
+                ) +
+                "</div>"
+              : "") +
+            ('<div class="between">' +
+              "<small>" +
+              tr(
+                "Якщо fn запускає диктування macOS, виберіть іншу клавішу або змініть скорочення у параметрах клавіатури.",
+                "If fn starts macOS Dictation, choose another key or change the shortcut in Keyboard settings.",
+              ) +
+              "</small>") +
+            btn("refresh", tr("Перевірити", "Check"), "ghost") +
             "</div>",
           "setup",
         ) +
@@ -1059,12 +1245,26 @@
           line(
             choices[c.provider][0],
             c.provider === "helium" && !state.agy
-              ? "Потрібно підключити Antigravity CLI"
+              ? tr(
+                  "Потрібно підключити Antigravity CLI",
+                  "Connect Antigravity CLI first",
+                )
               : esc(choices[c.provider][1]),
-            btn("providers", "Налаштувати", "main"),
+            btn("providers", tr("Налаштувати", "Set up"), "main"),
             "4",
           ) +
-            '<p class="hint">Збережіть підключення, потім утримуйте клавішу диктування в цьому вікні. Esc скасовує вставку.</p><textarea id="practice" readonly placeholder="Результат пробного диктування">' +
+            ('<p class="hint">' +
+              tr(
+                "Збережіть підключення, потім утримуйте клавішу диктування в цьому вікні. Esc скасовує вставку.",
+                "Save your connection, then hold your dictation key in this window. Press Esc to cancel.",
+              ) +
+              "</p>" +
+              '<textarea id="practice" readonly placeholder="' +
+              tr(
+                "Результат пробного диктування",
+                "Your test dictation will appear here",
+              ) +
+              '">') +
             esc(practice) +
             "</textarea>",
         ) +
@@ -1074,7 +1274,10 @@
     function providers() {
       let api = !["helium", "local"].includes(c.provider);
       let top =
-        title("Підключення", "Оберіть, де обробляти аудіо") +
+        title(
+          tr("Підключення", "Connections"),
+          tr("Оберіть, де обробляти аудіо", "Choose where to process audio"),
+        ) +
         '<section class="grid">' +
         Object.entries(choices)
           .map(([id, [n, d]]) =>
@@ -1093,53 +1296,86 @@
           line(
             "Antigravity CLI",
             state.agy
-              ? "CLI знайдено. Перевірте вхід тестовим записом."
-              : "Встановіть agy, запустіть його в Terminal та увійдіть через Google.",
-            btn("docs", "Інструкція"),
+              ? tr(
+                  "CLI знайдено. Перевірте вхід тестовим записом.",
+                  "CLI detected. Run a test to check your sign-in.",
+                )
+              : tr(
+                  "Встановіть agy, запустіть його в Terminal та увійдіть через Google.",
+                  "Install agy, run it in Terminal and sign in with Google.",
+                ),
+            btn("docs", tr("Інструкція", "Instructions")),
           ) +
-          '<p class="hint">Потрібна версія з підтримкою аудіо через ACP. Перевірено з 1.6.0. Ліміти залежать від акаунта. Історія може також зберігатися в Antigravity.</p>';
+          ('<p class="hint">' +
+            tr(
+              "Потрібна версія з підтримкою аудіо через ACP. Перевірено з 1.6.0. Ліміти залежать від акаунта. Історія може також зберігатися в Antigravity.",
+              "Requires a version that supports audio over ACP. Tested with 1.6.0. Limits depend on your account. Antigravity may also store history.",
+            ) +
+            "</p>");
       if (c.provider === "local")
         body =
           select(
             "model",
-            "Модель на Mac",
+            tr("Модель на Mac", "Model on this Mac"),
             Object.fromEntries([
-              ["", "Оберіть файл Whisper"],
+              ["", tr("Оберіть файл Whisper", "Choose a Whisper file")],
               ...state.local.map((s) => [s, s.split("/").pop()]),
             ]),
           ) +
           line(
-            state.whisper ? "whisper-cli знайдено" : "Потрібен whisper.cpp",
-            "Файли ggml-*.bin можна додати в папку Models.",
-            btn("folder", "Папка моделей") +
-              btn("whisper", "Інструкція", "ghost"),
+            state.whisper
+              ? tr("whisper-cli знайдено", "whisper-cli detected")
+              : tr("Потрібен whisper.cpp", "Requires whisper.cpp"),
+            tr(
+              "Файли ggml-*.bin можна додати в папку Models.",
+              "Add ggml-*.bin files to the Models folder.",
+            ),
+            btn("folder", tr("Папка моделей", "Models folder")) +
+              btn("whisper", tr("Інструкція", "Instructions"), "ghost"),
           ) +
-          '<p class="hint">Працює без мережі. Доступне розпізнавання та локальні заміни. Стилі й зображення не надсилаються.</p>';
+          ('<p class="hint">' +
+            tr(
+              "Працює без мережі. Доступне розпізнавання та локальні заміни. Стилі й зображення не надсилаються.",
+              "Works offline with transcription and local replacements. Styles and images are not sent.",
+            ) +
+            "</p>");
       if (c.provider === "openrouter")
         body =
           select(
             "model",
-            "Аудіовхід і текстовий вихід",
+            tr("Аудіовхід і текстовий вихід", "Audio input and text output"),
             Object.fromEntries(
               [
                 ...new Set([c.model, "google/gemini-helium", ...state.models]),
-              ].map((s) => [s, s || "Helium · типово"]),
+              ].map((s) => [s, s || tr("Helium · типово", "Helium · default")]),
             ),
-          ) + btn("models", "Оновити каталог", "ghost");
+          ) + btn("models", tr("Оновити каталог", "Refresh catalog"), "ghost");
       if (api)
         body +=
-          '<p class="hint">Запити API оплачуються окремо. Ключ зберігається в macOS Keychain.</p><input id="token" type="password" autocomplete="off" placeholder="Введіть новий API-ключ"><div class="row">' +
-          btn("credential", "Зберегти ключ") +
-          btn("removeKey", "Видалити ключ", "ghost danger") +
+          '<p class="hint">' +
+          tr(
+            "Запити API оплачуються окремо. Ключ зберігається в macOS Keychain.",
+            "API usage is billed separately. Your key is stored in macOS Keychain.",
+          ) +
+          "</p>" +
+          '<input id="token" type="password" autocomplete="off" placeholder="' +
+          tr("Введіть новий API-ключ", "Enter a new API key") +
+          '">' +
+          '<div class="row">' +
+          btn("credential", tr("Зберегти ключ", "Save key")) +
+          btn("removeKey", tr("Видалити ключ", "Remove key"), "ghost danger") +
           "</div>";
       return (
         top +
         card(body) +
         card(
           line(
-            "Тест підключення",
-            "Після збереження надішле короткий англійський WAV обраному сервісу. Без вашого запису й словника.",
-            btn("test", "Перевірити"),
+            tr("Тест підключення", "Test connection"),
+            tr(
+              "Після збереження надішле короткий англійський WAV обраному сервісу. Без вашого запису й словника.",
+              "After you save, this sends a short English sample WAV to your provider. Your audio and dictionary stay on this Mac.",
+            ),
+            btn("test", tr("Перевірити", "Check")),
           ),
         ) +
         save()
@@ -1165,51 +1401,135 @@
             : line(
                 esc(s.pair.join(" → ")) + evidence(s),
                 s.applied
-                  ? (s.verdict === "kept" ? "Додав Helium" : "Збережено")
-                  : ({ pending: "Очікує відбору Helium · ",
-                       skipped: "Helium пропустив · ",
-                       failed: "Помилка Helium · перевірте вручну · "
-                     }[s.verdict] || (priority >= 0 ? "Огляд дня · " : "")) +
-                      "Виправлень — " +
+                  ? s.verdict === "kept"
+                    ? tr("Додав Helium", "Added by Helium")
+                    : tr("Збережено", "Saved")
+                  : ({
+                      pending: tr(
+                        "Очікує відбору Helium · ",
+                        "Waiting for Helium · ",
+                      ),
+                      skipped: tr(
+                        "Helium пропустив · ",
+                        "Skipped by Helium · ",
+                      ),
+                      failed: tr(
+                        "Помилка Helium · перевірте вручну · ",
+                        "Helium error · review manually · ",
+                      ),
+                    }[s.verdict] ||
+                      (priority >= 0
+                        ? tr("Огляд дня · ", "Daily review · ")
+                        : "")) +
+                      tr("Виправлень — ", "Corrections · ") +
                       s.examples.length,
                 s.applied
-                  ? btn("undo", "Відкотити", "", i)
-                  : btn("dismiss", "Пропустити", "ghost", i) +
-                      btn("approve", "Додати", "", i),
+                  ? btn("undo", tr("Відкотити", "Undo"), "", i)
+                  : btn("dismiss", tr("Пропустити", "Skip"), "ghost", i) +
+                      btn("approve", tr("Додати", "Add"), "", i),
               ),
         )
         .join("");
       return (
         title(
-          "Словник",
-          "Підказки щодо імен, термінів і написання",
-          btn("import", "Імпорт з Golos"),
+          tr("Словник", "Dictionary"),
+          tr(
+            "Підказки щодо імен, термінів і написання",
+            "Hints for names, terms and spelling",
+          ),
+          btn("import", tr("Імпорт з Golos", "Import from Golos")),
         ) +
         card(
-          select("learn", "Навчання на правках", {
-            off: "Вимкнено",
-            suggest: "Пропонувати зміни",
-            helium: "Helium обирає й додає до словника",
-            instant: "Одразу після першої правки",
-            auto: "Автоматично після 3 правок у 2 сесіях",
+          select("learn", tr("Навчання на правках", "Learn from corrections"), {
+            off: tr("Вимкнено", "Off"),
+            suggest: tr("Пропонувати зміни", "Suggest changes"),
+            helium: tr(
+              "Helium обирає й додає до словника",
+              "Let Helium choose and add entries",
+            ),
+            instant: tr(
+              "Одразу після першої правки",
+              "Immediately after one correction",
+            ),
+            auto: tr(
+              "Автоматично після 3 правок у 2 сесіях",
+              "Automatically after 3 corrections in 2 sessions",
+            ),
           }) +
-            '<p class="hint" id="reviewHint" ' + (c.learn === "helium" ? "" : "hidden") + '>Після 5 секунд паузи Helium отримує лише нові короткі пари «було → стало» в окремій хмарній сесії. Без аудіо й тексту навколо. Використовує ліміт підписки. Потрібні диктування через Helium і локальна історія. Зміни спільні для всіх програм. Їх можна відкотити.</p>' +
-            '<details class="origin"><summary>Як Golos бачить правки?</summary><p>До трьох хвилин Golos локально звіряє текст у тому самому полі. Перемикання вікна або нове диктування припиняє перевірку. Потрібна локальна історія.</p><p>В режимі «Одразу» перша однозначна коротка заміна потрапляє до спільного словника. Конфліктні варіанти потребують підтвердження. Щоб скасувати заміну, натисніть «Відкотити».</p><p>У журналі на Mac зберігаються результат, правка і програма. Лише режим «Helium обирає» надсилає правки в окрему сесію. В інших режимах відбір локальний. Збережені пари отримує вибрана модель з підтримкою підказок. Контекст вікна і знімки налаштовуються окремо.</p></details>',
+            '<p class="hint" id="reviewHint" ' +
+            (c.learn === "helium" ? "" : "hidden") +
+            (">" +
+              tr(
+                "Після 5 секунд паузи Helium отримує лише нові короткі пари «було → стало» в окремій хмарній сесії. Без аудіо й тексту навколо. Використовує ліміт підписки. Потрібні диктування через Helium і локальна історія. Зміни спільні для всіх програм. Їх можна відкотити.",
+                "After five idle seconds, Helium receives short before-and-after pairs in a separate cloud session. Audio and surrounding text stay out of the request. Uses your subscription quota. Requires Helium dictation and local history. Changes apply across apps and can be undone.",
+              ) +
+              "</p>") +
+            ('<details class="origin">' +
+              "<summary>" +
+              tr("Як Golos бачить правки?", "How does Golos detect edits?") +
+              "</summary>" +
+              "<p>" +
+              tr(
+                "Виправляйте прямо в полі вставки. До трьох хвилин Golos локально звіряє текст у тому самому полі. Якщо програма не дає читати текст, скористайтеся «Тред → Виправити». Перемикання вікна або нове диктування припиняє перевірку. Потрібна локальна історія.",
+                "Edit the text where it was inserted. Golos checks that field locally for up to three minutes. If the app blocks reading, use Thread → Edit. Changing windows or starting a new dictation ends the check. Local history must be on.",
+              ) +
+              "</p>" +
+              "<p>" +
+              tr(
+                "В режимі «Одразу» перша однозначна коротка заміна потрапляє до спільного словника. Конфліктні варіанти потребують підтвердження. Щоб скасувати заміну, натисніть «Відкотити».",
+                "Immediate mode adds the first unambiguous short replacement to your shared dictionary. Conflicts require confirmation. Select Undo to remove a replacement.",
+              ) +
+              "</p>" +
+              "<p>" +
+              tr(
+                "У журналі на Mac зберігаються результат, правка і програма. Лише режим «Helium обирає» надсилає правки в окрему сесію. В інших режимах відбір локальний. Збережені пари отримує вибрана модель з підтримкою підказок. Контекст вікна і знімки налаштовуються окремо.",
+                "The local log stores the result, edit and app. Only the Helium option sends edits for review in a separate session. Other modes select entries locally. Saved pairs go to providers that support hints. Window text and screenshots are separate settings.",
+              ) +
+              "</p>" +
+              "</details>"),
         ) +
-        (suggestions ? card("<h2>Ваші виправлення</h2>" + suggestions) : "") +
+        (suggestions
+          ? card(
+              "<h2>" +
+                tr("Ваші виправлення", "Your corrections") +
+                "</h2>" +
+                suggestions,
+            )
+          : "") +
         card(
-          '<label>Терміни · по одному в рядку<textarea data-field="terms" rows="4">' +
+          "<label>" +
+            tr("Терміни · по одному в рядку", "Terms · one per line") +
+            '<textarea data-field="terms" rows="4">' +
             esc(c.terms.join("\n")) +
-            '</textarea></label><label>Заміни · було → стало<textarea data-field="pairs" rows="4" placeholder="Тауер сіт → Tower seat">' +
+            ("</textarea>" +
+              "</label>" +
+              "<label>" +
+              tr("Заміни · було → стало", "Replacements · before → after") +
+              '<textarea data-field="pairs" rows="4" placeholder="' +
+              tr("Тауер сіт → Tower seat", "Tower sit → Tower seat") +
+              '">') +
             esc(c.pairs.map((p) => p.join(" → ")).join("\n")) +
-            "</textarea></label><small>До хмарних моделей з підказками надходять останні 300 термінів і 200 пар. Не додавайте секрети.</small>",
+            ("</textarea>" +
+              "</label>" +
+              "<small>" +
+              tr(
+                "До хмарних моделей з підказками надходять останні 300 термінів і 200 пар. Не додавайте секрети.",
+                "Cloud models that support hints receive the latest 300 terms and 200 pairs. Keep secrets out of the dictionary.",
+              ) +
+              "</small>"),
         ) +
         save()
       );
     }
     function skills() {
       return (
-        title("Навички", "Як оформити слова перед вставкою") +
+        title(
+          tr("Навички", "Skills"),
+          tr(
+            "Як оформити слова перед вставкою",
+            "Choose how to format your words",
+          ),
+        ) +
         '<section class="grid">' +
         Object.entries(modes)
           .map(([id, [n, d]]) =>
@@ -1223,12 +1543,43 @@
           .join("") +
         "</section><br>" +
         card(
-          '<h2>Ваші правила</h2><p class="muted">Одне правило на рядок. У дослівному режимі вимкнені.</p><textarea data-field="skills" rows="5" placeholder="Зберігай англійські назви функцій без перекладу.">' +
+          "<h2>" +
+            tr("Ваші правила", "Your rules") +
+            "</h2>" +
+            '<p class="muted">' +
+            tr(
+              "Одне правило на рядок. У дослівному режимі вимкнені.",
+              "One per line. Disabled in Verbatim mode.",
+            ) +
+            "</p>" +
+            '<textarea data-field="skills" rows="5" placeholder="' +
+            tr(
+              "Зберігай англійські назви функцій без перекладу.",
+              "Keep function names in their original language.",
+            ) +
+            '">' +
             esc(c.skills.join("\n")) +
-            "</textarea><small>Діють для Helium, Gemini API та аудіомоделей OpenRouter. Для OpenAI це підказки. Deepgram і Whisper не виконують стилізацію.</small>",
+            ("</textarea>" +
+              "<small>" +
+              tr(
+                "Діють для Helium, Gemini API та аудіомоделей OpenRouter. Для OpenAI це підказки. Deepgram і Whisper не виконують стилізацію.",
+                "Applies to Helium, Gemini API and OpenRouter audio models. OpenAI uses hints. Deepgram and Whisper do not apply styles.",
+              ) +
+              "</small>"),
         ) +
         card(
-          '<h3>«Поясни, чому Golos не вставляє текст у Codex?»</h3><p class="hint">Питання залишається питанням. Golos не повинен відповідати на нього.</p>',
+          "<h3>" +
+            tr(
+              "«Поясни, чому Golos не вставляє текст у Codex?»",
+              "“Why isn’t Golos inserting text in Codex?”",
+            ) +
+            "</h3>" +
+            '<p class="hint">' +
+            tr(
+              "Питання залишається питанням. Golos не повинен відповідати на нього.",
+              "Golos keeps the question as written and leaves it unanswered.",
+            ) +
+            "</p>",
         ) +
         save()
       );
@@ -1236,24 +1587,46 @@
     function settings() {
       return (
         title(
-          "Налаштування",
+          tr("Налаштування", "Settings"),
           keyStatus(),
-          btn("updates", "Перевірити оновлення"),
+          btn("updates", tr("Перевірити оновлення", "Check for updates")),
         ) +
         card(
-          "<div><h2>Диктування</h2><small>Утримуйте клавішу й говоріть. Відпустіть для вставки.</small></div><kbd>" +
+          "<div>" +
+            "<h2>" +
+            tr("Диктування", "Dictation") +
+            "</h2>" +
+            "<small>" +
+            tr(
+              "Утримуйте клавішу й говоріть. Відпустіть для вставки.",
+              "Hold the shortcut to speak. Release to insert.",
+            ) +
+            "</small>" +
+            "</div>" +
+            "<kbd>" +
             esc(keyNames[c.key]) +
             "</kbd>",
           "shortcut",
         ) +
         card(
           keyPanel() +
-            '<p class="hint">⌃ Control　 ⌥ Option　 ⇧ Shift　 ·　 Літери за розкладкою US.</p><p class="hint">Клавіша + пробіл фіксує запис. Щоб завершити, натисніть клавішу ще раз. Esc скасовує вставку.</p>',
+            ('<p class="hint">' +
+              tr(
+                "⌃ Control　 ⌥ Option　 ⇧ Shift　 ·　 Літери за розкладкою US.",
+                "⌃ Control　 ⌥ Option　 ⇧ Shift　 ·　 Letters use the US keyboard layout.",
+              ) +
+              "</p>" +
+              '<p class="hint">' +
+              tr(
+                "Клавіша + пробіл фіксує запис. Щоб завершити, натисніть клавішу ще раз. Esc скасовує вставку.",
+                "Press the shortcut and Space for hands-free recording. Press the shortcut again to finish. Esc cancels insertion.",
+              ) +
+              "</p>"),
         ) +
         card(
-          select("language", "Мова", {
-            auto: "Автоматично",
-            uk: "Українська",
+          select("language", tr("Мова диктування", "Dictation language"), {
+            auto: tr("Автоматично", "Automatic"),
+            uk: tr("Українська", "Ukrainian"),
             en: "English",
             pl: "Polski",
             de: "Deutsch",
@@ -1263,67 +1636,128 @@
             "<br>" +
             toggle(
               "corner",
-              "Хвиля в кутку",
-              "Перенести анімацію з верхньої смуги.",
+              tr("Хвиля в кутку", "Waveform in corner"),
+              tr(
+                "Перенести анімацію з верхньої смуги.",
+                "Move the animation away from the top bar.",
+              ),
             ) +
             toggle(
               "restore",
-              "Відновлювати буфер",
-              "Після вставки довгого тексту.",
+              tr("Відновлювати буфер", "Restore clipboard"),
+              tr("Після вставки довгого тексту.", "After inserting long text."),
             ) +
-            '<label>Чутливість хвилі<input type="range" min="0.5" max="2.5" step="0.1" value="' +
+            ("<label>" +
+              tr("Чутливість хвилі", "Waveform sensitivity") +
+              '<input type="range" min="0.5" max="2.5" step="0.1" value="') +
             c.sensitivity +
             '" data-field="sensitivity"></label>',
         ) +
         card(
-          "<h2>Пам’ять Helium</h2>" +
-            '<label>Контекст диктування<select id="scope" data-field="scope">' +
+          "<h2>" +
+            tr("Пам’ять Helium", "Helium memory") +
+            "</h2>" +
+            ("<label>" +
+              tr("Контекст диктування", "Dictation context") +
+              '<select id="scope" data-field="scope">') +
             options(
               {
-                shared: "Один тред для всіх програм",
-                app: "Окремий тред для кожної програми",
-                single: "Нова сесія для кожної фрази",
+                shared: tr(
+                  "Один тред для всіх програм",
+                  "One thread across all apps",
+                ),
+                app: tr(
+                  "Окремий тред для кожної програми",
+                  "Separate thread for each app",
+                ),
+                single: tr(
+                  "Нова сесія для кожної фрази",
+                  "New session for each phrase",
+                ),
               },
               !c.continuous ? "single" : c.per_app ? "app" : "shared",
             ) +
-            '</select></label><p class="hint">В окремому режимі Golos відновлює контекст програми, де почато запис. Вкладки одного браузера мають спільний тред. Словник і навички спільні.</p>' +
+            ("</select>" +
+              "</label>" +
+              '<p class="hint">' +
+              tr(
+                "В окремому режимі Golos відновлює контекст програми, де почато запис. Вкладки одного браузера мають спільний тред. Словник і навички спільні.",
+                "With separate threads, Golos restores context for the app where recording began. Browser tabs share a thread. Your dictionary and skills are shared.",
+              ) +
+              "</p>") +
             toggle(
               "handover",
-              "Переносити недавній текст",
-              "Під час стискання зберігати до двох фрагментів по 220 символів. Потрібна історія.",
+              tr("Переносити недавній текст", "Carry recent text forward"),
+              tr(
+                "Під час стискання зберігати до двох фрагментів по 220 символів. Потрібна історія.",
+                "Keep up to two 220-character excerpts when compacting. Requires history.",
+              ),
             ) +
-            '<div class="grid"><label>Пауза до стискання, с<input data-field="idle" type="number" min="5" max="3600" value="' +
+            ('<div class="grid">' +
+              "<label>" +
+              tr("Пауза до стискання, с", "Idle seconds before compaction") +
+              '<input data-field="idle" type="number" min="5" max="3600" value="') +
             c.idle +
-            '"></label><label>Фраз до стискання<input data-field="turns" type="number" min="2" max="100" value="' +
+            ('"></label><label>' +
+              tr("Фраз до стискання", "Phrases before compaction") +
+              '<input data-field="turns" type="number" min="2" max="100" value="') +
             c.turns +
-            '"></label></div><small>Golos також починає свіжу сесію в паузі після трьох повільних відповідей або на 60% контексту. Словник зберігається.</small>',
+            ('"' +
+              ">" +
+              "</label>" +
+              "</div>" +
+              "<small>" +
+              tr(
+                "Golos також починає свіжу сесію в паузі після трьох повільних відповідей або на 60% контексту. Словник зберігається.",
+                "Golos also starts a fresh session during a pause after three slow responses or at 60% of the context limit. Your dictionary is preserved.",
+              ) +
+              "</small>"),
         ) +
         card(
-          "<h2>Приватність</h2>" +
+          "<h2>" +
+            tr("Приватність", "Privacy") +
+            "</h2>" +
             toggle(
               "context",
-              "Текст програми",
-              "Передавати заголовок, чернетку та доступний текст вікна, зокрема за межами видимої області. Не для Whisper та Deepgram.",
+              tr("Текст програми", "App text"),
+              tr(
+                "Передавати заголовок, чернетку та доступний текст вікна, зокрема за межами видимої області. Не для Whisper та Deepgram.",
+                "Send the title, draft and accessible window text, including content outside the visible area. Excludes Whisper and Deepgram.",
+              ),
             ) +
             toggle(
               "screen",
-              "Знімок вікна для Helium",
-              "Усе активне вікно, лише якщо ввімкнено текст і немає навколишнього тексту. Потрібен дозвіл запису екрана.",
+              tr("Знімок вікна для Helium", "Window screenshot for Helium"),
+              tr(
+                "Усе активне вікно, лише якщо ввімкнено текст і немає навколишнього тексту. Потрібен дозвіл запису екрана.",
+                "Send the entire active window only when app text is on and surrounding text is unavailable. Requires Screen Recording permission.",
+              ),
             ) +
-            btn("permission", "Дозвіл на запис екрана", "ghost", "screen") +
+            btn(
+              requested.has("screen") ? "privacy" : "permission",
+              tr("Дозвіл на запис екрана", "Screen Recording permission"),
+              "ghost",
+              "screen",
+            ) +
             toggle(
               "history",
-              "Локальна історія",
-              "Зберігати до 500 записів. Вимкнення не видаляє попередні записи.",
+              tr("Локальна історія", "Local history"),
+              tr(
+                "Зберігати до 500 записів. Вимкнення не видаляє попередні записи.",
+                "Keep up to 500 entries. Turning this off preserves existing entries.",
+              ),
             ) +
             toggle(
               "retain",
-              "Зберігати аудіо на цьому Mac",
-              "Для нових диктувань із локальною історією. У треді можна прослухати WAV, повторити запит або видалити звук. Приватні фрази не зберігаються.",
+              tr("Зберігати аудіо на цьому Mac", "Save audio on this Mac"),
+              tr(
+                "Для нових диктувань із локальною історією. У треді можна прослухати WAV, повторити запит або видалити звук. Приватні фрази не зберігаються.",
+                "Applies to new dictations with local history. Play the WAV, retry or delete audio in Thread. Private phrases are never saved.",
+              ),
             ) +
             '<div class="row">' +
-            btn("diagnostics", "Діагностика") +
-            btn("clear", "Очистити історію", "danger") +
+            btn("diagnostics", tr("Діагностика", "Diagnostics")) +
+            btn("clear", tr("Очистити історію", "Clear history"), "danger") +
             "</div>",
         ) +
         save()
@@ -1331,6 +1765,8 @@
     }
     function render() {
       if (!state) return;
+      const pendingKey =
+        $("token")?.dataset.provider === c.provider ? $("token")?.value : "";
       $("nav").innerHTML = Object.entries(tabs)
         .map(([id, label]) => btn(id, label, id === tab ? "active" : ""))
         .join("");
@@ -1343,26 +1779,40 @@
         "<span>" +
         esc(choices[state.config.provider][0]) +
         "</span>" +
-        btn("settings", esc(keyNames[state.config.key]));
-      $("status").querySelector("button").title = "Змінити клавішу";
+        btn("settings", esc(keyNames[state.config.key])) +
+        btn("language", tr("EN", "УКР"));
+      const language = $("status").querySelector("[data-a=language]");
+      language.title = tr("Switch to English", "Перемкнути на українську");
+      language.setAttribute("aria-label", language.title);
+      $("status").querySelector("button").title = tr(
+        "Змінити клавішу",
+        "Change shortcut",
+      );
       $("status")
         .querySelector("button")
-        .setAttribute("aria-label", "Змінити клавішу диктування");
+        .setAttribute(
+          "aria-label",
+          tr("Змінити клавішу диктування", "Change dictation shortcut"),
+        );
       $("version").title = modes[state.config.mode][0];
       $("status").querySelector("button").title =
-        keyStatus() + " · Змінити клавішу";
+        keyStatus() + tr(" · Змінити клавішу", " · Change shortcut");
       $("page").innerHTML =
         (state.busy || state.notice
           ? '<div class="notice">' +
-            esc(state.busy ? "Обробка…" : state.notice) +
+            esc(state.busy ? tr("Обробка…", "Processing…") : state.notice) +
             "</div>"
           : "") +
         { thread, setup, providers, skills, dictionary, settings }[tab]();
+      if ($("token")) {
+        $("token").dataset.provider = c.provider;
+        if (pendingKey) $("token").value = pendingKey;
+      }
       const foot = $("page").querySelector(".foot");
       $("actions").replaceChildren();
       if (foot) {
         const note = document.createElement("small");
-        note.textContent = "Стиль · " + modes[c.mode][0];
+        note.textContent = tr("Стиль · ", "Style · ") + modes[c.mode][0];
         foot.prepend(note);
         $("actions").append(foot);
       }
@@ -1379,10 +1829,14 @@
       // A background review can finish while another preference is being edited.
       if (dirty && state) {
         for (const pair of data.config.pairs) {
-          if (!state.config.pairs.some((p) => p[0] === pair[0]) &&
-              !c.pairs.some((p) => p[0] === pair[0])) c.pairs.push(pair);
+          if (
+            !state.config.pairs.some((p) => p[0] === pair[0]) &&
+            !c.pairs.some((p) => p[0] === pair[0])
+          )
+            c.pairs.push(pair);
         }
       }
+      if (english !== !!data.english) localize(data.english);
       state = data;
       state.config.handsfree ??= "";
       state.config.per_app ??= false;
@@ -1404,18 +1858,23 @@
         ).values(),
       ];
       dirty = true;
-      state.notice = "Перевірте імпорт і збережіть зміни.";
+      state.notice = tr(
+        "Перевірте імпорт і збережіть зміни.",
+        "Review the import and save your changes.",
+      );
       render();
     }
     function releaseInfo(message, newer) {
-      $("confirmLabel").textContent = newer ? "Відкрити реліз" : "Гаразд";
-      ask("Оновлення Golos", message, () => {
+      $("confirmLabel").textContent = newer
+        ? tr("Відкрити реліз", "Open release")
+        : tr("Гаразд", "OK");
+      ask(tr("Оновлення Golos", "Golos updates"), message, () => {
         if (newer) send("release");
       });
     }
     function ask(title, detail, fn, initial) {
-      if (title !== "Оновлення Golos")
-        $("confirmLabel").textContent = "Підтвердити";
+      if (title !== tr("Оновлення Golos", "Golos updates"))
+        $("confirmLabel").textContent = tr("Підтвердити", "Confirm");
       $("question").textContent = title;
       $("detail").textContent = detail;
       $("edited").style.display = initial === undefined ? "none" : "block";
@@ -1447,7 +1906,12 @@
       dirty = true;
       if (["key", "handsfree"].includes(k)) {
         state.notice =
-          c.key === c.handsfree ? "Оберіть різні клавіші для двох дій." : "";
+          c.key === c.handsfree
+            ? tr(
+                "Оберіть різні клавіші для двох дій.",
+                "Choose different shortcuts for the two actions.",
+              )
+            : "";
         render();
       }
     });
@@ -1459,6 +1923,19 @@
       if (a === "cancel" || a === "confirm") {
         $("dialog").close();
         if (a === "confirm") accept($("edited").value);
+        return;
+      }
+      if (a === "language") {
+        localize(!english);
+        state.english = english;
+        render();
+        send("language", { english });
+        return;
+      }
+      if (a === "permission") {
+        requested.add(id);
+        send(a, { kind: id });
+        render();
         return;
       }
       if (tabs[a]) {
@@ -1476,26 +1953,49 @@
         dirty &&
         ["approve", "dismiss", "undo", "reset", "compact", "clear"].includes(a)
       ) {
-        state.notice = "Спочатку збережіть внесені зміни.";
+        state.notice = tr(
+          "Спочатку збережіть внесені зміни.",
+          "Save your changes first.",
+        );
         render();
         return;
       }
       if (a === "save") {
         if (c.key === c.handsfree) {
           ask(
-            "Конфлікт клавіш",
-            "Оберіть різні клавіші для двох дій.",
+            tr("Конфлікт клавіш", "Shortcut conflict"),
+            tr(
+              "Оберіть різні клавіші для двох дій.",
+              "Choose different shortcuts for the two actions.",
+            ),
             () => {},
           );
           return;
         }
         if (c.pairs.some((p) => p.length !== 2 || !p[0] || !p[1])) {
-          ask("Перевірте заміни", "Формат рядка — було → стало", () => {});
+          ask(
+            tr("Перевірте заміни", "Check replacements"),
+            tr(
+              "Формат рядка — було → стало",
+              "Use one pair per line, before → after",
+            ),
+            () => {},
+          );
           return;
         }
-        if (c.learn === "helium" && state.config.learn !== "helium" &&
-            (!c.history || c.provider !== "helium")) {
-          ask("Відбір Helium", "Спочатку виберіть Gemini Helium у підключеннях і ввімкніть локальну історію.", () => {});
+        if (
+          c.learn === "helium" &&
+          state.config.learn !== "helium" &&
+          (!c.history || c.provider !== "helium")
+        ) {
+          ask(
+            tr("Відбір Helium", "Helium selection"),
+            tr(
+              "Спочатку виберіть Gemini Helium у підключеннях і ввімкніть локальну історію.",
+              "Select Gemini Helium in Connections and enable local history first.",
+            ),
+            () => {},
+          );
           return;
         }
         if (!c.history) c.retain = false;
@@ -1515,21 +2015,27 @@
         return;
       }
       if (a === "removeKey") {
-        ask("Видалити ключ?", choices[c.provider][0], () =>
+        ask(tr("Видалити ключ?", "Remove key?"), choices[c.provider][0], () =>
           send("credential", { provider: c.provider, key: "" }),
         );
         return;
       }
       if (a === "test" && dirty) {
-        state.notice = "Збережіть вибране підключення перед тестом.";
+        state.notice = tr(
+          "Збережіть вибране підключення перед тестом.",
+          "Save your connection before testing.",
+        );
         render();
         return;
       }
       if (a === "fix") {
         const r = state.rows.find((r) => r.id === +id);
         ask(
-          "Виправити текст",
-          "Зміниться локальна історія. Правка може стати підказкою.",
+          tr("Виправити текст", "Edit text"),
+          tr(
+            "Зміниться локальна історія. Правка може стати підказкою.",
+            "This changes local history. Your edit may become a hint.",
+          ),
           (text) => send(a, { id: +id, text }),
           r.edit || r.text,
         );
@@ -1537,21 +2043,33 @@
       }
       if (a === "clear") {
         ask(
-          "Очистити історію?",
-          "Видаляться локальні записи, WAV і пропозиції цього профілю. Дані сервісу й словник залишаться.",
+          tr("Очистити історію?", "Clear history?"),
+          tr(
+            "Видаляться локальні записи, WAV і пропозиції цього профілю. Дані сервісу й словник залишаться.",
+            "Local entries, WAV files and suggestions in this profile will be deleted. Provider data and your dictionary will remain.",
+          ),
           () => send(a),
         );
         return;
       }
       if (a === "removeAudio") {
-        ask("Видалити аудіо?", "Текст і правка залишаться. Відновити звук буде неможливо.",
-          () => send(a, { id: +id }));
+        ask(
+          tr("Видалити аудіо?", "Delete audio?"),
+          tr(
+            "Текст і правка залишаться. Відновити звук буде неможливо.",
+            "Your text and edit will remain. Audio cannot be recovered.",
+          ),
+          () => send(a, { id: +id }),
+        );
         return;
       }
       if (a === "retry") {
         ask(
-          "Надіслати запис повторно?",
-          "Результат з’явиться у треді без автоматичної вставки.",
+          tr("Надіслати запис повторно?", "Send this recording again?"),
+          tr(
+            "Результат з’явиться у треді без автоматичної вставки.",
+            "The result will appear in Thread without being inserted automatically.",
+          ),
           () => send(a, { id: +id }),
         );
         return;

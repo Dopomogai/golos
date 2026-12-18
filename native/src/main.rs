@@ -1,6 +1,7 @@
 mod acp;
 mod app;
 mod audio;
+mod locale;
 mod mac;
 mod provider;
 mod review;
@@ -91,8 +92,14 @@ fn main() {
             app::benchmark(name == "--bench-timer");
             return;
         }
-        if name == "--smoke" {
-            app::start(State::default(), true);
+        if name == "--smoke" || name == "--smoke-en" {
+            app::start(
+                State {
+                    english: name == "--smoke-en",
+                    ..State::default()
+                },
+                true,
+            );
             return;
         }
         if name == "models" {
@@ -174,16 +181,26 @@ fn live_thread() -> Result<()> {
 #[test]
 #[ignore = "sends the generated public example WAV to Helium"]
 fn live_demo_phrase() -> Result<()> {
+    let en = std::env::var_os("GOLOS_DEMO_EN").is_some();
     let job = provider::Job {
         config: Config::default(),
         prior: Session::default(),
         recent: vec![],
         ctx: serde_json::Value::Null,
         image: None,
-        wav: std::fs::read("../dist/eleven/phrase.wav").map_err(|_| "Generate the demo first")?,
+        wav: std::fs::read(if en {
+            "../dist/eleven-en/phrase.wav"
+        } else {
+            "../dist/eleven/phrase.wav"
+        })
+        .map_err(|_| "Generate the demo first")?,
     };
     let phrase = job.perform(&mut None)?;
-    assert!(phrase.contains("зустріч") && phrase.contains("команди"));
+    if en {
+        assert!(phrase.contains("team meeting") && phrase.contains("Friday"));
+    } else {
+        assert!(phrase.contains("зустріч") && phrase.contains("команди"));
+    }
     println!("Demo result: {phrase}");
     Ok(())
 }

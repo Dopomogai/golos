@@ -13,6 +13,8 @@ type Id = *mut AnyObject;
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: Id) -> bool;
+    static kAXTrustedCheckOptionPrompt: Id;
     fn AXUIElementCreateApplication(pid: i32) -> Ptr;
     fn AXUIElementCopyAttributeValue(obj: Ptr, key: *const NSString, value: *mut Ptr) -> i32;
     fn AXUIElementSetMessagingTimeout(obj: Ptr, timeout: f32) -> i32;
@@ -122,6 +124,14 @@ pub fn trusted() -> bool {
 pub fn request(kind: &str) -> bool {
     unsafe {
         match kind {
+            "ax" if !trusted() => {
+                // macOS associates the request with the running app. The result
+                // is asynchronous and only the user can change the permission.
+                let yes: Id = msg_send![class!(NSNumber), numberWithBool:objc2::runtime::Bool::YES];
+                let options: Id = msg_send![class!(NSDictionary), dictionaryWithObject:yes, forKey:kAXTrustedCheckOptionPrompt];
+                AXIsProcessTrustedWithOptions(options);
+                return true;
+            }
             "mic" => {
                 let media = NSString::from_str("soun");
                 let status: isize =
@@ -134,9 +144,11 @@ pub fn request(kind: &str) -> bool {
             }
             "keys" if !CGPreflightListenEventAccess() => {
                 CGRequestListenEventAccess();
+                return true;
             }
             "screen" if !CGPreflightScreenCaptureAccess() => {
                 CGRequestScreenCaptureAccess();
+                return true;
             }
             _ => {}
         }

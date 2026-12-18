@@ -7,7 +7,7 @@ out="${1:-$PWD/../dist}"
 case "$out" in /*) ;; *) echo "Use an absolute output path" >&2; exit 1;; esac
 mkdir -p "$out"
 app="$out/Golos.app"
-dmg="$out/Golos-0.4.0-alpha.7-arm64.dmg"
+dmg="$out/Golos-0.4.0-alpha.8-arm64.dmg"
 for p in "$app" "$dmg" "$dmg.sha256"; do
   if [[ -e "$p" || -L "$p" ]]; then echo "Choose a new output folder. Already present: $p" >&2; exit 1; fi
 done
@@ -19,10 +19,18 @@ root="$scratch/Golos.app/Contents"
 mkdir -p "$root/MacOS" "$root/Resources" "$scratch/mount"
 install -m 755 target/release/golos "$root/MacOS/golos"
 install -m 644 Info.plist "$root/"
+for language in uk en; do
+  folder="$language.lproj"
+  plutil -lint "ui/$folder/InfoPlist.strings"
+  mkdir -p "$root/Resources/$folder"
+  install -m 644 "ui/$folder/InfoPlist.strings" "$root/Resources/$folder/"
+done
 node tests/icon.cjs
 install -m 644 ../dist/preview/golos.icns "$root/Resources/"
 "$root/MacOS/golos" --smoke
+"$root/MacOS/golos" --smoke-en
 node tests/screens.cjs
+node tests/screens.cjs --en
 cat > "$scratch/layout.py" <<'PY'
 format = "UDZO"
 files = [defines["app"]]

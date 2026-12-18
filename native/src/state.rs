@@ -202,6 +202,7 @@ pub(crate) struct SavedThread {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct State {
+    pub english: bool,
     pub active_app: String,
     pub(crate) parked: Vec<SavedThread>,
     pub config: Config,
@@ -612,4 +613,18 @@ fn scoped_sessions_survive_restart_without_crossing_app_boundaries() {
     assert!(s.session.id.is_empty() && s.recent.is_empty());
     let old: Config = serde_json::from_str(r#"{"continuous":true}"#).unwrap();
     assert!(!old.per_app);
+}
+
+#[test]
+fn interface_language_survives_without_changing_speech_or_memory() {
+    let mut state: State = serde_json::from_str("{}").unwrap();
+    assert!(!state.english);
+    state.config.language = "uk".into();
+    state.config.terms.push("Україна".into());
+    state.config.skills.push("Залишай назви".into());
+    state.english = true;
+    let saved = serde_json::to_vec(&state).unwrap();
+    let loaded: State = serde_json::from_slice(&saved).unwrap();
+    assert!(loaded.english);
+    assert!(loaded.config == state.config);
 }
