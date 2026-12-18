@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 13",
+  "candidate": "Golos 0.4.0 alpha 14",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -88,7 +88,7 @@
       "target": "skills",
       "status": "partial",
       "implementation": "native/src/state.rs",
-      "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, commands::tests::editor, synthetic_wake_and_button, offline_replay, upgrades_preserve_custom_and_disabled_phrases",
+      "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, commands::tests::editor, synthetic_wake_and_button, offline_replay, offline_send_recording, send_alias_requires_an_enabled_whole_phrase, upgrades_preserve_custom_and_disabled_phrases",
       "added": "Hands-free commands, timeout, isolated Helium editor, Markdown, selected text, confirmed send or one taught button per app, five-minute local wake session",
       "gap": "Physical voice and live selection, button and send actions still require in-app testing. No multi-action macros or permanent listening."
     },
@@ -167,7 +167,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "a2fecf6",
+  "runtimeCommit": "bbf2aef",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",
