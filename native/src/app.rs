@@ -268,7 +268,9 @@ impl App {
             self.reset("reset", false);
         } else if row.provider == "helium" && self.state.config.continuous {
             self.state.session = session;
-            self.state.recent.clear();
+            if row.error.is_empty() {
+                self.state.recent.clear();
+            }
             self.state.last_turn = now()
         }
         if !row.error.is_empty() || self.cancelled || row.status == "retry" {
@@ -640,6 +642,18 @@ impl App {
         open(p.to_str().unwrap());
         Ok(())
     }
+    fn test_provider(&mut self) {
+        self.dispatch(
+            Row {
+                id: now(),
+                status: "test".into(),
+                ..Default::default()
+            },
+            include_bytes!("../../samples/quickfox.wav").to_vec(),
+            Value::Null,
+            None,
+        )
+    }
     fn web(&mut self, v: Value) -> Result<()> {
         let action = v["action"].as_str().unwrap_or("");
         let id = v["id"].as_u64().unwrap_or_default();
@@ -656,6 +670,23 @@ impl App {
             return Ok(());
         }
         if self.ui.smoke {
+            if self.state.config.provider == "local" {
+                if action == "rendered" && !self.busy {
+                    if self.last_notice.is_empty() {
+                        self.ui
+                            .js("go('providers');document.querySelector('[data-a=test]').click()");
+                    } else if self.last_notice.to_lowercase().contains("quick brown fox") {
+                        println!("WebKit → Rust → local WAV → WebKit passed");
+                        std::process::exit(0)
+                    } else {
+                        eprintln!("Local WebKit flow failed");
+                        std::process::exit(1)
+                    }
+                } else if action == "test" && !self.busy {
+                    self.test_provider()
+                }
+                return Ok(());
+            }
             if action == "rendered" {
                 println!("AppKit + WebKit ready");
                 std::process::exit(0)
@@ -706,16 +737,7 @@ impl App {
                 provider::key_change(provider, key.trim())?;
                 self.last_notice = "Keychain оновлено".into();
             }
-            "test" => self.dispatch(
-                Row {
-                    id: now(),
-                    status: "test".into(),
-                    ..Default::default()
-                },
-                include_bytes!("../../samples/quickfox.wav").to_vec(),
-                Value::Null,
-                None,
-            ),
+            "test" => self.test_provider(),
             "copy" | "retry" | "audio" | "fix" => {
                 let r = self
                     .state

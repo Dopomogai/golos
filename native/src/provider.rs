@@ -235,14 +235,41 @@ impl Job {
                 decode(t)
             }
             "gemini" => {
-                let v=send(http.post("https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent").header("x-goog-api-key",token).json(&json!({"contents":[{"parts":[{"text":prompt},{"inlineData":{"mimeType":"audio/wav","data":STANDARD.encode(&self.wav)}}]}],"generationConfig":{"responseMimeType":"application/json"}})))?;
-                decode(
-                    v["candidates"][0]["content"]["parts"][0]["text"]
-                        .as_str()
-                        .unwrap_or(""),
-                )
+                let v = send(http.post("https://generativelanguage.googleapis.com/v1beta/interactions")
+                    .header("x-goog-api-key",token)
+                    .header("Api-Revision","2026-05-20")
+                    .json(&json!({
+                        "model":"gemini-helium",
+                        "store":false,
+                        "input":[
+                            {"type":"text","text":prompt},
+                            {"type":"audio","mime_type":"audio/wav","data":STANDARD.encode(&self.wav)}
+                        ]
+                    })))?;
+                interaction(&v)
             }
             _ => Err("Невідоме підключення".into()),
         }
     }
+}
+
+fn interaction(v: &Value) -> Result<String> {
+    let text = v["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().rev().find(|s| s["type"] == "model_output"))
+        .and_then(|s| s["content"].as_array())
+        .and_then(|parts| parts.iter().find(|part| part["type"] == "text"))
+        .and_then(|p| p["text"].as_str())
+        .ok_or("Немає результату Gemini")?;
+    decode(text)
+}
+#[test]
+fn only_model_output() {
+    let mut data =
+        json!({"steps":[{"type":"user_input","content":[{"type":"text","text":"wrong"}]}]});
+    assert!(interaction(&data).is_err());
+    data["steps"].as_array_mut().unwrap().push(
+        json!({"type":"model_output","content":[{"type":"text","text":r#"{"text":"Чому?"}"#}]}),
+    );
+    assert_eq!(interaction(&data).unwrap(), "Чому?");
 }

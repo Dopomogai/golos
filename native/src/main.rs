@@ -49,6 +49,16 @@ fn sample(name: String) -> Result<()> {
 }
 fn main() {
     if let Some(name) = std::env::args().nth(1).filter(|n| !n.starts_with("-psn")) {
+        if name == "--smoke-local" {
+            let mut s = State::default();
+            s.config.provider = "local".into();
+            s.config.model = provider::local_models()
+                .into_iter()
+                .find(|p| p.ends_with("ggml-base.bin"))
+                .expect("ggml-base.bin");
+            app::start(s, true);
+            return;
+        }
         if name == "--smoke" {
             app::start(State::default(), true);
             return;

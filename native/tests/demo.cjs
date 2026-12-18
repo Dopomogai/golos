@@ -1,0 +1,222 @@
+// Local-only screencast using public fixtures, the Rust meter and macOS speech.
+const { chromium } = require("playwright-core");
+const fs = require("node:fs"),
+  path = require("node:path"),
+  { execFileSync: run, spawn } = require("node:child_process"),
+  { once } = require("node:events");
+const dir = path.resolve("../dist/preview");
+const src = process.env.GOLOS_DEMO_WAV;
+const frames = JSON.parse(fs.readFileSync(path.join(dir, "frames.json")));
+const phrase = require("./acp-sample.json").turns.at(-1).result;
+const parts = [
+  [
+    "install",
+    "Встановіть Golos",
+    "Перетягніть застосунок до Applications.",
+    "Перетягніть Голос до папки програм.",
+  ],
+  [
+    "setup",
+    "Утримуйте fn",
+    "Говоріть, поки тримаєте клавішу.",
+    "Надайте дозволи, оберіть підключення й затисніть клавішу еф ен.",
+  ],
+  ["wave", "", "", null],
+  [
+    "thread",
+    "Один тред",
+    "Історія залишається на Mac.",
+    "У треді можна перевірити текст. Довгий контекст оновлюється в паузі.",
+  ],
+  [
+    "dictionary",
+    "Ваш словник",
+    "Перевіряйте правки до збереження.",
+    "Виправте назву й додайте її до словника.",
+  ],
+  [
+    "skills",
+    "Ваш стиль",
+    "Дослівно, чистий текст, запит чи список.",
+    "Оберіть дослівний режим, або збережіть власні правила.",
+  ],
+  [
+    "providers",
+    "Ваш вибір",
+    "Helium, локальна модель або API.",
+    "Диктуйте через обліковий запис Ґуґл, локальну модель або ключ сервісу.",
+  ],
+];
+let inputs = [],
+  filters = [],
+  total = 0;
+const shots = {};
+for (let [i, [key, , , words]] of parts.entries()) {
+  let f = src;
+  if (words) {
+    f = path.join(dir, "line" + i + ".aiff");
+    run("/usr/bin/say", ["-v", "Lesya", "-r", "180", "-o", f, words]);
+    shots[key] =
+      "data:image/png;base64," +
+      fs.readFileSync(path.join(dir, key + ".png")).toString("base64");
+  }
+  const dur = +run("ffprobe", [
+    "-v",
+    "quiet",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "csv=p=0",
+    f,
+  ]);
+  parts[i].push(total);
+  const delay = total * 50 + (words ? 300 : 0);
+  inputs.push("-i", f);
+  filters.push(
+    "[" + (i + 1) + ":a]aresample=44100,adelay=" + delay + ":all=1[a" + i + "]",
+  );
+  total += words ? Math.max(86, Math.ceil(20 * (dur + 0.85))) : 210;
+}
+filters.push(
+  parts.map((_, i) => "[a" + i + "]").join("") +
+    "amix=inputs=" +
+    parts.length +
+    ":duration=longest:normalize=0,alimiter=limit=0.92,apad[a]",
+);
+console.log("duration", total / 20);
+(async () => {
+  const browser = await chromium.launch({
+    executablePath:
+      process.env.CHROME ||
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    headless: true,
+  });
+  try {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await p.setContent(`<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;background:radial-gradient(ellipse at 75% 50%,#233e5a,#090f1a 73%);color:#eff5ff}header,footer{position:absolute;left:53px;right:53px;display:flex;justify-content:space-between;align-items:center}header{top:41px;font-weight:700;font-size:27px;letter-spacing:-1px}span{font-size:13px;letter-spacing:2px;color:#baff68;font-weight:600}footer{bottom:42px;color:#879dbb;font-size:15px}#copy{position:absolute;left:53px;top:258px;width:350px}h1{font-size:51px;font-weight:660;line-height:1.06;letter-spacing:-2px;margin:19px 0}p{font-size:23px;line-height:1.4;margin:0;color:#c0d1eb}img{position:absolute;width:779px;right:54px;top:50%;transform:translateY(-50%);box-shadow:0 25px 60px #0005;border-radius:15px}#voice{position:absolute;top:168px;left:163px;width:954px;text-align:center}#field{border:1px solid #7891b84d;border-radius:26px;margin-top:29px;background:#102038;padding:36px;font-size:37px;letter-spacing:-.5px;text-align:left;line-height:1.38;min-height:180px}canvas{position:absolute;top:0;left:225px;width:830px;height:48px}#bar{height:4px;background:#baff68;position:absolute;bottom:0}strong{color:#ff9e5a}#field i{display:inline-block;border-right:3px solid #baff68;height:43px;vertical-align:middle}</style>
+<header>golos <span>RUST PREVIEW　 /　 DEMO</span></header><section id="screen"><div id="copy"><span id="num"></span><h1 id="title"></h1><p id="caption"></p></div><img></section><div id="voice"><span id="mode"></span><h1 id="action"></h1><div id="field"></div></div><canvas width="1106" height="64"></canvas><footer><div>macOS　 /　 Apple silicon</div><div>Тестові дані　 ·　 Синтезований голос</div></footer><div id="bar"></div>`);
+    await p.evaluate(
+      async ({ shots, parts, frames, total, phrase }) => {
+        const $ = (x) => document.querySelector(x),
+          img = $("img"),
+          c = $("canvas").getContext("2d");
+        c.scale(2, 2);
+        const preload = Object.values(shots).map((s) => {
+          let im = new Image();
+          im.src = s;
+          return im.decode();
+        });
+        await Promise.all(preload);
+        window.frame = async (i) => {
+          let j = parts.findLastIndex((a) => a[4] <= i),
+            [k, t, d, , start] = parts[j],
+            f = i - start,
+            w = k === "wave";
+          $("#screen").hidden = w;
+          $("#voice").hidden = !w;
+          $("canvas").hidden = !w;
+          $("#bar").style.width = ((i + 1) * 100) / total + "%";
+          if (!w) {
+            if (!f) {
+              img.src = shots[k];
+              await img.decode();
+            }
+            $("#num").textContent = "0" + (j + 1) + "   /   07";
+            $("#title").textContent = t;
+            $("#caption").textContent = d;
+            $("#screen").style.opacity = Math.min(1, 0.6 + f / 10);
+            img.style.transform =
+              "translateY(-50%) translateX(" + Math.max(0, 12 - f * 2) + "px)";
+          } else {
+            let [phase, bars] = frames[Math.min(f, frames.length - 1)];
+            c.clearRect(0, 0, 553, 32);
+            c.fillStyle = "#030609";
+            c.beginPath();
+            c.roundRect(184, -14, 185, 46, 11);
+            c.fill();
+            for (let [idx, [h, r, g, b, a]] of bars.entries()) {
+              c.fillStyle =
+                "rgba(" + [r * 255, g * 255, b * 255, a].join(",") + ")";
+              for (let x of [178 - 7 * idx, 371 + 7 * idx]) {
+                c.beginPath();
+                c.roundRect(x, (32 - h) / 2, 4, h, 2);
+                c.fill();
+              }
+            }
+            $("#mode").textContent =
+              "03   /   07　　GEMINI HELIUM　 ·　 ТЕСТ WAV";
+            $("#action").textContent =
+              phase === 1
+                ? "Говоріть"
+                : phase === 3
+                  ? "Клавішу відпущено"
+                  : "Готовий текст";
+            $("#field").textContent = phase === 4 ? phrase : "";
+            if (phase !== 4) $("#field").innerHTML = "<i></i>";
+          }
+        };
+      },
+      { shots, parts, frames, total, phrase },
+    );
+    const ff = spawn(
+      "ffmpeg",
+      [
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "image2pipe",
+        "-framerate",
+        "20",
+        "-i",
+        "pipe:0",
+        ...inputs,
+        "-filter_complex",
+        filters.join(";"),
+        "-map",
+        "0:v",
+        "-map",
+        "[a]",
+        "-t",
+        String(total / 20),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "17",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        path.join(dir, "Golos.mp4"),
+      ],
+      { stdio: ["pipe", "inherit", "inherit"] },
+    );
+    let done = once(ff, "exit"),
+      buffer;
+    for (let i = 0; i < total; i++) {
+      let j = parts.findLastIndex((a) => a[4] <= i),
+        f = i - parts[j][4];
+      if (j === 2 || f < 8 || i % 6 === 0) {
+        await p.evaluate((i) => window.frame(i), i);
+        buffer = await p.screenshot({ type: "jpeg", quality: 94 });
+        if (j === 2 && f === 57)
+          await p.screenshot({ path: path.join(dir, "wings.png") });
+      }
+      if (!ff.stdin.write(buffer)) await once(ff.stdin, "drain");
+    }
+    ff.stdin.end();
+    if ((await done)[0] !== 0) throw Error("video encode");
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

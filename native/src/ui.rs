@@ -84,6 +84,11 @@ struct Wings {
     gap: f64,
 }
 thread_local! {static VIS:RefCell<Wings>=RefCell::new(Wings::default());}
+fn meter(level: f64) -> f64 {
+    // Soft knee keeps louder speech visibly dynamic on the built-in mic.
+    let x = (level - 0.022).max(0.);
+    x / (1. + x)
+}
 fn bar(v: &Wings, i: usize) -> (f64, f64, f64, f64, f64) {
     let t = i as f64 / 25.;
     let fade = ((26 - i) as f64 / 7.).min(1.);
@@ -348,7 +353,7 @@ impl Ui {
                     v.gap = self.gap;
                     if phase <= 2 {
                         v.levels.rotate_right(1);
-                        v.levels[0] = 0.35 * v.levels[1] + 0.65 * level.min(1.);
+                        v.levels[0] = 0.35 * v.levels[1] + 0.65 * meter(level);
                     }
                 });
                 let _: () = msg_send![self.view,setNeedsDisplay:true];
@@ -389,4 +394,45 @@ pub fn launch_error(error: &str) {
         let _: () = msg_send![alert,setInformativeText:&*string(error)];
         let _: isize = msg_send![alert, runModal];
     }
+}
+
+/// Export the actual meter geometry for the opt-in demo renderer.
+#[test]
+#[ignore = "requires GOLOS_DEMO_WAV (synthetic mono PCM16)"]
+fn demo_frames() {
+    let wav = hound::WavReader::open(std::env::var("GOLOS_DEMO_WAV").unwrap()).unwrap();
+    assert_eq!(wav.spec().channels, 1);
+    let rate = wav.spec().sample_rate as usize;
+    let pcm = wav
+        .into_samples::<i16>()
+        .map(|s| s.unwrap() as f64 / 32768.)
+        .collect::<Vec<_>>();
+    let mut v = Wings::default();
+    let mut frames = vec![];
+    for i in 0..400 {
+        let n = i * rate / 40;
+        let age = i as f64 / 40. - pcm.len() as f64 / rate as f64;
+        if n < pcm.len() {
+            let chunk = &pcm[n..(n + rate / 40).min(pcm.len())];
+            let level =
+                (chunk.iter().map(|x| x * x).sum::<f64>() / chunk.len() as f64).sqrt() * 16.;
+            v.phase = 1;
+            v.levels.rotate_right(1);
+            v.levels[0] = 0.35 * v.levels[1] + 0.65 * meter(level);
+        } else if age < 2.04 {
+            v.phase = 3;
+            v.age = age
+        } else {
+            v.phase = 4;
+            v.age = age - 2.04
+        }
+        if i % 2 == 0 {
+            frames.push((v.phase, (0..26).map(|j| bar(&v, j)).collect::<Vec<_>>()))
+        }
+    }
+    std::fs::write(
+        "../dist/preview/frames.json",
+        serde_json::to_vec(&frames).unwrap(),
+    )
+    .unwrap();
 }
