@@ -21,6 +21,19 @@ are written lines. Everything else is a speaking bullet: use your own words.
 
 ---
 
+## Who appears in each scene
+
+Label the speaker and whom they represent in every cut. Andrii’s personal
+avatar represents Andrii and helps him manage his own channels. Use his
+likeness only with his explicit permission for that use. Dopo represents the
+company. A Golos agent presents the product on the company’s behalf.
+
+Andrii is preparing the agents’ voice. Keep each role’s voice, likeness,
+memory and channel permissions separate. Clearances for reading, drafting,
+sending and publishing are independent and revocable. Check them for each
+channel before using any material. A recording of the founder speaking
+does not authorize an agent to speak or send messages on his behalf.
+
 ## 1. Story spine (speaking bullets)
 
 - Voice input was already useful, but the tools felt closed and hard to shape
