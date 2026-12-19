@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 16",
+  "candidate": "Golos 0.4.0 alpha 17",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -78,7 +78,7 @@
       "target": "thread",
       "status": "partial",
       "implementation": "native/src/app.rs",
-      "check": "--exercise-local, tests/screens.cjs, audio_is_private_and_never_overwrites",
+      "check": "--exercise-local, tests/screens.cjs, audio_is_private_and_never_overwrites, local_archive_does_not_track_pruned_files_or_overwrite_edits, archive_requires_opt_in_and_excludes_private_audio, long_dictation_preserves_every_sample_and_never_inserts_partial_text",
       "gap": "Retained-audio retry needs a manual recording.",
       "added": "trigger dispatch time and first mic buffer time, source of correction, remove individual clips while retaining text"
     },
@@ -167,7 +167,7 @@
       "gap": "Existing public downloads untouched. Preview section unpublished."
     }
   ],
-  "runtimeCommit": "0fddfdf",
+  "runtimeCommit": "b0e7cd7",
   "designSources": {
     "panels": "Clarity Portal build-portal.mjs, light theme 2026-12-18",
     "controls": "concierge-widgets@de3533c:packages/office-ui/chat/office-chat.css",
