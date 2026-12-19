@@ -140,7 +140,7 @@ pub fn recover(dir: &Path, s: &mut State) -> io::Result<usize> {
                 continue;
             }
             let src = if target.exists() { &target } else { &path };
-            if !src.is_file() || src.metadata()?.len() > 9_600_044 {
+            if !src.is_file() || src.metadata()?.len() > crate::audio::MAX_BYTES {
                 continue;
             }
             let Ok(w) = hound::WavReader::open(src) else {
@@ -170,6 +170,14 @@ pub fn recover(dir: &Path, s: &mut State) -> io::Result<usize> {
                 ..Default::default()
             });
             count += 1;
+        }
+        if s.config.archive {
+            if let Some(row) = s.rows.iter().find(|r| r.id == id && r.audio) {
+                if target.is_symlink() || target.metadata()?.len() > crate::audio::MAX_BYTES {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                crate::archive::audio(&s.config, row, &fs::read(&target)?)?;
+            }
         }
         // Do not retire the only recovery marker before history is durable.
         state::save(&dir.join("state.json"), s).map_err(io::Error::other)?;

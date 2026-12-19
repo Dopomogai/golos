@@ -1,5 +1,6 @@
 use crate::{
     acp::Link,
+    archive,
     audio::Mic,
     commands::{self, Intent, Listener},
     mac::{self, Paste, Target},
@@ -360,7 +361,7 @@ impl App {
         data["listening"] = json!(mac::check(self.tap));
         if !self.ui.smoke {
             let path = root().join("startup-status.json");
-            let flags = json!({"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"commands":self.state.config.commands.enabled,"auto_send":self.state.config.commands.auto_send,"wake":self.voice.armed_until!=0,"configured":self.state.ready,"listening":data["listening"]});
+            let flags = json!({"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION"),"permissions":data["permissions"],"commands":self.state.config.commands.enabled,"auto_send":self.state.config.commands.auto_send,"archive":self.state.config.archive,"wake":self.voice.armed_until!=0,"configured":self.state.ready,"listening":data["listening"]});
             if !path.is_symlink() && fs::read(&path).ok() != serde_json::to_vec(&flags).ok() {
                 let _ = save(&path, &flags);
             }
@@ -582,6 +583,10 @@ impl App {
             };
             self.sync()
         } else {
+            if !self.ui.smoke && archive::transcript(&self.state.config, &row).is_err() {
+                self.last_notice = archive::WARNING.into();
+                self.ui.label("!", archive::WARNING);
+            }
             if row.handsfree.is_some() {
                 row.total_ms = self.released.take().map(|t| t.elapsed().as_millis() as u64);
             }
@@ -796,7 +801,8 @@ impl App {
             }
         }
         if self.mic.as_ref().is_some_and(|m| m.failed())
-            || (self.mic.is_some() && t.saturating_sub(self.started) >= 300000)
+            || (self.mic.is_some()
+                && t.saturating_sub(self.started) >= crate::audio::MAX_SECONDS * 1000)
         {
             self.locked = false;
             self.release()
@@ -1120,6 +1126,9 @@ impl App {
         row.context = !ctx.is_null();
         row.screen = image.is_some();
         if c.retain && c.history {
+            if !self.ui.smoke && archive::audio(c, &row, &wav).is_err() {
+                self.last_notice = archive::WARNING.into();
+            }
             row.audio = store_audio(&audio_path(row.id), &wav).is_ok();
             if row.audio && !self.ui.smoke {
                 let mut pending = row.clone();
@@ -1549,6 +1558,9 @@ impl App {
                 let config: Config = serde_json::from_value(v["config"].clone())
                     .map_err(|_| "Некоректні налаштування")?;
                 config.validate()?;
+                if config.archive {
+                    archive::path().map_err(|_| archive::WARNING)?;
+                }
                 if config.commands.enabled
                     && config
                         .commands
@@ -1671,6 +1683,11 @@ impl App {
             "compact" => self.reset("compact", true),
             "refresh" => {
                 self.recheck_access(true);
+                return Ok(());
+            }
+            "openArchive" => {
+                let dir = archive::path().map_err(|_| archive::WARNING)?;
+                open(dir.to_str().ok_or(archive::WARNING)?);
                 return Ok(());
             }
             "revealApp" => {

@@ -451,6 +451,11 @@ if (en) {
       .evaluate((el) => el.scrollIntoView({ block: "center" }));
     await p.mouse.move(1, 1);
     await p.screenshot({ path: shot("memory"), animations: "disabled" });
+    await p.locator('[data-field="archive"]').check();
+    assert(await p.locator('[data-field="retain"]').isChecked());
+    assert(await p.locator('[data-field="history"]').isChecked());
+    await click("openArchive");
+    assert.equal((await p.evaluate(() => events.at(-1))).action, "openArchive");
     await p.selectOption("#key", "ca:k");
     await p.selectOption("#handsfree", "ca:k");
     await click("save");
@@ -460,6 +465,7 @@ if (en) {
     await click("save");
     const saved = (await p.evaluate(() => events.at(-1))).config;
     assert.equal(saved.key, "ca:k");
+    assert.equal(saved.archive, true);
     assert(saved.per_app && saved.continuous && !("scope" in saved));
     await p.selectOption("#scope", "single");
     await click("save");
@@ -497,7 +503,7 @@ if (en) {
 <rect x="26" y="80" width="628" height="233" stroke="#141413" fill="#faf8f3"/>
 <path fill="#e8cf3a" stroke="#1b1d22" stroke-width="3" d="M291 177H355V162H368V174H381V186H394V198H381V210H368V222H355V207H291Z"/>
 <text fill="#141413" x="340" y="361" text-anchor="middle" font-family="-apple-system, system-ui" font-size="20" font-weight="750">${en ? "Drag Golos into Applications" : "Перетягніть Golos до Applications"}</text>
-<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 16</text></svg>`;
+<text fill="#555760" x="340" y="390" text-anchor="middle" font-family="Menlo, monospace" font-size="12">macOS 13+   ·   Apple silicon   ·   0.4.0 alpha 17</text></svg>`;
     await p.setContent("<style>body{margin:0}</style>" + background);
     await p.screenshot({ path: shot("background") });
     const icon = fs

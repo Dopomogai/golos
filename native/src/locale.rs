@@ -97,6 +97,8 @@ pub fn message(uk: &str, english: bool) -> &str {
         "whisper-cli недоступний" => "whisper-cli unavailable",
         "Whisper не зміг обробити запис" => "Whisper could not process the recording",
         "Помилка Whisper" => "Whisper error",
+        "Не вдалося записати в архів. Перевірте місце на диску та доступ до папки." => "Archive write failed. Check free space and folder permissions.",
+        "Неправильний формат довгого запису" => "Invalid long recording format",
         "Потрібен WAV до 5 хвилин" => "Choose a WAV up to 5 minutes long",
         "Додайте ключ у Підключення" => "Add a key in Connections",
         "Перевірте ключ" => "Check the key",

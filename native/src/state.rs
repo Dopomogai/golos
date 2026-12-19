@@ -57,6 +57,7 @@ pub struct Config {
     pub screen: bool,
     pub history: bool,
     pub retain: bool,
+    pub archive: bool,
     pub continuous: bool,
     pub per_app: bool,
     pub idle: u64,
@@ -85,6 +86,7 @@ impl Default for Config {
             screen: false,
             history: true,
             retain: false,
+            archive: false,
             continuous: true,
             per_app: false,
             idle: 90,
@@ -120,6 +122,7 @@ impl Config {
             || self.skills.iter().any(|s| s.len() > 2048)
             || !["auto", "uk", "en", "pl", "de", "es", "fr"].contains(&self.language.as_str())
             || self.retain && !self.history
+            || self.archive && !self.retain
             || self.terms.len() > 2000
             || self.pairs.len() > 2000
             || self
@@ -399,6 +402,7 @@ impl State {
 pub fn store_audio(path: &Path, wav: &[u8]) -> std::io::Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     temp.write_all(wav)?;
+    temp.as_file().sync_all()?;
     temp.persist_noclobber(path)?;
     Ok(())
 }

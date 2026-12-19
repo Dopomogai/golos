@@ -681,7 +681,7 @@
   </div>
   <div class="menu">
     <nav id="nav" aria-label="Розділи Golos"></nav>
-    <span id="version">0.4.0 · alpha 16</span>
+    <span id="version">0.4.0 · alpha 17</span>
   </div>
   <main><div id="page"></div></main>
   <div id="actions"></div>
@@ -2025,7 +2025,16 @@
                 "Applies to new dictations with local history. Play the WAV, retry or delete audio in Thread. Private phrases are never saved.",
               ),
             ) +
+            toggle(
+              "archive",
+              tr("Окремий архів на Mac", "Separate Mac archive"),
+              tr(
+                "Аудіо WAV і готовий текст TXT зберігаються в ~/Golos/Recordings без автоматичного видалення. Архів залишається після очищення треду. Видаляйте його файли у Finder.",
+                "WAV recordings and available TXT transcripts stay in ~/Golos/Recordings without automatic deletion. Clearing Thread keeps the archive. Delete archived files in Finder.",
+              ),
+            ) +
             '<div class="row">' +
+            btn("openArchive", tr("Відкрити архів", "Open archive")) +
             btn("diagnostics", tr("Діагностика", "Diagnostics")) +
             btn("clear", tr("Очистити історію", "Clear history"), "danger") +
             "</div>",
@@ -2195,6 +2204,9 @@
       if (!k) return;
       let el = e.target,
         v = el.type === "checkbox" ? el.checked : el.value;
+      if (k === "archive" && v) c.retain = c.history = true;
+      if ((k === "history" || k === "retain") && !v) c.archive = false;
+      if (k === "history" && !v) c.retain = false;
       if (["terms", "skills", "pairs"].includes(k)) {
         v = v
           .split("\n")
@@ -2212,6 +2224,7 @@
       c[k] = v;
       if (k === "learn") $("reviewHint").hidden = v !== "helium";
       dirty = true;
+      if (["archive", "history", "retain"].includes(k)) render();
       if (["key", "handsfree"].includes(k)) {
         state.notice =
           c.key === c.handsfree
@@ -2396,6 +2409,7 @@
           return;
         }
         if (!c.history) c.retain = false;
+        if (!c.retain) c.archive = false;
         if (!c.context) c.screen = false;
         dirty = false;
         send("save", { config: c });
@@ -2442,8 +2456,8 @@
         ask(
           tr("Очистити історію?", "Clear history?"),
           tr(
-            "Видаляться локальні записи, WAV і пропозиції цього профілю. Дані сервісу й словник залишаться.",
-            "Local entries, WAV files and suggestions in this profile will be deleted. Provider data and your dictionary will remain.",
+            "Видаляться записи, WAV і пропозиції з треду. Окремий архів залишиться. Дані сервісу й словник залишаться.",
+            "Thread entries, audio and suggestions will be deleted. The separate archive stays intact. Provider data and your dictionary will remain.",
           ),
           () => send(a),
         );
@@ -2453,8 +2467,8 @@
         ask(
           tr("Видалити аудіо?", "Delete audio?"),
           tr(
-            "Текст і правка залишаться. Відновити звук буде неможливо.",
-            "Your text and edit will remain. Audio cannot be recovered.",
+            "З треду буде видалено аудіо. Текст, правка й окрема архівна копія залишаться.",
+            "Removes audio from Thread. Your text, edit and any separate archive copy will remain.",
           ),
           () => send(a, { id: +id }),
         );

@@ -1,4 +1,6 @@
 use crate::state::Result;
+pub const MAX_SECONDS: u64 = 30 * 60;
+pub const MAX_BYTES: u64 = 44 + MAX_SECONDS * 32_000;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::{
     io::Cursor,
@@ -58,7 +60,7 @@ impl Mic {
                 rate: capture.rate,
             });
             let cut = rx
-                .recv_timeout(std::time::Duration::from_secs(305))
+                .recv_timeout(std::time::Duration::from_secs(MAX_SECONDS + 5))
                 .map_err(|_| "Скасовано")?;
             capture.finish(cut)
         });
@@ -119,7 +121,7 @@ impl Capture {
                     let mut power = 0.;
                     if let Ok(mut v) = samples.lock() {
                         for frame in buf.chunks_exact(channels) {
-                            if v.len() >= rate as usize * 300 {
+                            if v.len() >= rate as usize * MAX_SECONDS as usize {
                                 break;
                             }
                             let x = frame.iter().sum::<f32>() / channels as f32;
