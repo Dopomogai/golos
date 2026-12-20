@@ -108,7 +108,16 @@ unsafe fn field(pid: i32) -> Option<CF> {
         return None;
     }
     AXUIElementSetMessagingTimeout(app.0, 0.18);
-    let f = attr(app.0, "AXFocusedUIElement")?;
+    let f = attr(app.0, "AXFocusedUIElement").or_else(|| {
+        // An application AX query can fail transiently. The system query
+        // must still resolve to the original process and, later, the same field.
+        let system = CF(AXUIElementCreateSystemWide());
+        if system.0.is_null() {
+            return None;
+        }
+        AXUIElementSetMessagingTimeout(system.0, 0.12);
+        attr(system.0, "AXFocusedUIElement")
+    })?;
     let mut actual = 0;
     if AXUIElementGetPid(f.0, &mut actual) != 0 || actual != pid {
         return None;
@@ -243,16 +252,31 @@ impl Target {
                 .unwrap_or_default()
         };
     }
-    pub fn matches(&self) -> bool {
-        unsafe {
-            if !trusted() || self.pid != current().0 {
-                return false;
-            }
-            match (&self.field, field(self.pid)) {
-                (Some(a), Some(b)) => !secure(&b) && CFEqual(a.0, b.0),
-                _ => false,
-            }
+    pub fn focus(&self) -> crate::insertion::Focus {
+        use crate::insertion::Focus::*;
+        if !trusted() || self.pid != current().0 {
+            return Changed;
         }
+        let Some(original) = &self.field else {
+            return NoOriginal;
+        };
+        let Some(actual) = (unsafe { field(self.pid) }) else {
+            return Missing;
+        };
+        if secure(&actual) || !unsafe { CFEqual(original.0, actual.0) } || self.pid != current().0 {
+            return Changed;
+        }
+        Same
+    }
+    pub fn matches(&self) -> bool {
+        self.focus() == crate::insertion::Focus::Same
+    }
+    pub fn occurrences(&self, inserted: &str) -> Option<usize> {
+        if inserted.is_empty() {
+            return None;
+        }
+        let value = self.composer_value()?;
+        Some(value.matches(inserted).count())
     }
     pub fn value(&self) -> String {
         self.field
@@ -673,13 +697,27 @@ impl Paste {
             let _: bool = msg_send![pb,writeObjects:&*self.items];
         }
     }
-    pub fn paste(&self) -> bool {
+    fn unchanged(&self) -> bool {
         unsafe {
             let pb = &*self.pb;
             let n: isize = msg_send![pb, changeCount];
-            n == self.count && post(9, 1 << 20, &[])
+            n == self.count
         }
     }
+    pub fn paste(&self) -> Result<()> {
+        unsafe {
+            if !self.unchanged() {
+                return Err("Буфер обміну змінився. Текст не вставлено.".into());
+            }
+            if !post(9, 1 << 20, &[]) {
+                return Err(crate::insertion::UNCERTAIN.into());
+            }
+            Ok(())
+        }
+    }
+}
+pub fn needs_paste(text: &str) -> bool {
+    text.contains('\n') || text.encode_utf16().count() > 160
 }
 pub fn insert(text: &str, restore: bool, private: bool) -> Result<Option<Paste>> {
     unsafe {
@@ -694,7 +732,7 @@ pub fn insert(text: &str, restore: bool, private: bool) -> Result<Option<Paste>>
             }
             return Err("Приватну фразу не вставлено".into());
         }
-        if !text.contains('\n') && text.encode_utf16().count() <= 160 {
+        if !needs_paste(text) {
             if type_chunks(text, |utf| post(0, 0, utf)) {
                 return Ok(None);
             }
@@ -860,7 +898,8 @@ pub fn check_insertion() {
             let p = prepare_paste(pb, "привіт\nGolos", true).unwrap().unwrap();
             assert_eq!(read(), "привіт\nGolos");
             if changed {
-                assert!(copy_to(pb, "new"))
+                assert!(copy_to(pb, "new"));
+                assert!(!p.unchanged());
             }
             p.finish();
             assert_eq!(read(), if changed { "new" } else { "original" });

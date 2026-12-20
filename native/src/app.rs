@@ -225,7 +225,7 @@ struct App {
     last_active: u64,
     started: u64,
     watch: Option<Watch>,
-    pending: Option<(Paste, Row)>,
+    pending: Option<(crate::insertion::Check, Option<Paste>, Row)>,
     restore: Option<Paste>,
     last_notice: String,
     models: Vec<String>,
@@ -572,7 +572,8 @@ impl App {
                     "Фокус змінився. Скопіюйте текст із треду.".into()
                 }
             }
-            self.show(&row.error, true)
+            self.show(&row.error, true);
+            self.hide = now() + 4500;
         }
         self.target = None;
         if private {
@@ -611,7 +612,8 @@ impl App {
             if row.error.is_empty() {
                 self.show(&format!("Тест · {} мс · {}", row.ms, row.text), false)
             } else {
-                self.show(&row.error, true)
+                self.show(&row.error, true);
+                self.hide = now() + 4500;
             }
             return;
         }
@@ -653,24 +655,105 @@ impl App {
             self.finish(row, true);
             return;
         }
-        if !self.target.as_ref().is_some_and(Target::matches) {
-            self.finish(row, false);
+        self.pending = Some((crate::insertion::Check::new(now()), None, row));
+    }
+    fn poll_insertion(&mut self, t: u64) {
+        use crate::insertion::{Focus, Step};
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|(check, _, _)| t >= check.next || self.cancelled)
+        {
             return;
         }
-        if let Some(prev) = self.restore.take() {
-            prev.finish()
+        let (mut check, paste, mut row) = self.pending.take().unwrap();
+        if !check.posted() {
+            if let Some(prev) = self.restore.take() {
+                prev.finish()
+            }
         }
-        match mac::insert(
-            &row.text,
-            self.state.config.restore,
-            row.status == "private",
-        ) {
-            Ok(None) => self.finish(row, true),
-            Ok(Some(p)) => self.pending = Some((p, row)),
-            Err(e) => {
-                let mut row = row;
-                row.error = e;
+        let target = self.target.as_ref();
+        let private = row.status == "private";
+        let step = if self.cancelled {
+            Step::Failed(crate::insertion::UNCERTAIN)
+        } else {
+            let focus = target.map_or(Focus::NoOriginal, Target::focus);
+            check.poll(now(), focus, || {
+                target.and_then(|v| v.occurrences(&row.text))
+            })
+        };
+        match step {
+            Step::Wait => self.pending = Some((check, paste, row)),
+            Step::Failed(reason) => {
+                if let Some(p) = paste.filter(|p| p.restore) {
+                    p.finish();
+                }
+                // An abort after dispatch must not delete the only recoverable
+                // copy or arm Send. No event can be recalled once posted.
+                if check.posted() {
+                    self.cancelled = false;
+                }
+                row.error = reason.into();
                 self.finish(row, false)
+            }
+            Step::Confirmed => self.finish(row, true),
+            Step::Dispatch => {
+                let before = if private || (paste.is_none() && mac::needs_paste(&row.text)) {
+                    None
+                } else {
+                    let count = target.and_then(|v| v.occurrences(&row.text));
+                    // Reading AXValue can take time. Recheck immediately
+                    // before issuing a key event, including Cmd+V.
+                    let focus = target.map_or(Focus::NoOriginal, Target::focus);
+                    match check.poll(now(), focus, || None) {
+                        Step::Wait => {
+                            self.pending = Some((check, paste, row));
+                            return;
+                        }
+                        Step::Failed(reason) => {
+                            if let Some(p) = paste.filter(|p| p.restore) {
+                                p.finish();
+                            }
+                            row.error = reason.into();
+                            self.finish(row, false);
+                            return;
+                        }
+                        Step::Dispatch => count,
+                        Step::Confirmed => unreachable!(),
+                    }
+                };
+                let result = if let Some(mut p) = paste {
+                    let result = p.paste();
+                    if p.restore {
+                        if result.is_ok() {
+                            p.at = now() + 1500;
+                            self.restore = Some(p);
+                        } else {
+                            p.finish();
+                        }
+                    }
+                    result.map(|_| None)
+                } else {
+                    mac::insert(&row.text, self.state.config.restore, private)
+                };
+                match result {
+                    Ok(Some(p)) => {
+                        // The 65 ms pasteboard settling interval starts after the
+                        // clipboard snapshot. No key event has been posted yet.
+                        let mut ready = crate::insertion::Check::new(now());
+                        ready.next = p.at;
+                        self.pending = Some((ready, Some(p), row));
+                    }
+                    Ok(None) if private => self.finish(row, true),
+                    Ok(None) => {
+                        check.dispatched(now(), before);
+                        self.pending = Some((check, None, row));
+                    }
+                    Err(e) => {
+                        row.error = e;
+                        self.finish(row, false)
+                    }
+                }
             }
         }
     }
@@ -769,17 +852,7 @@ impl App {
                 },
             }
         }
-        if self.pending.as_ref().is_some_and(|(p, _)| t >= p.at) {
-            let (mut paste, row) = self.pending.take().unwrap();
-            let ok = !self.cancelled
-                && self.target.as_ref().is_some_and(Target::matches)
-                && paste.paste();
-            if paste.restore {
-                paste.at = t + 1500;
-                self.restore = Some(paste)
-            }
-            self.finish(row, ok)
-        }
+        self.poll_insertion(t);
         if self.restore.as_ref().is_some_and(|p| t >= p.at) {
             self.restore.take().unwrap().finish()
         }
@@ -952,6 +1025,18 @@ impl App {
             self.locked = false;
             self.release();
             return Ok(());
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(check, _, _)| check.posted())
+        {
+            // Never drop a new hotkey while awaiting readback of a previous paste.
+            self.poll_insertion(now());
+            if let Some((_, _, mut row)) = self.pending.take() {
+                row.error = crate::insertion::UNCERTAIN.into();
+                self.finish(row, false)
+            }
         }
         if self.busy || self.mic.is_some() {
             return Ok(());
@@ -1399,7 +1484,7 @@ impl App {
                     if let Some(p) = self.restore.take() {
                         p.finish()
                     }
-                    if let Some((p, _)) = self.pending.take() {
+                    if let Some((_, Some(p), _)) = self.pending.take() {
                         if p.restore {
                             p.finish()
                         }

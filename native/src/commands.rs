@@ -209,14 +209,19 @@ impl Detector {
 }
 
 fn decode(model: &str, en: bool, bytes: &[u8], stop: &AtomicBool) -> Option<String> {
-    recognize_pcm(model, en, bytes, stop, false)
+    recognize_pcm(model, en, bytes, stop, Prompt::Commands)
+}
+enum Prompt {
+    Commands,
+    Wake,
+    Verify,
 }
 fn recognize_pcm(
     model: &str,
     en: bool,
     bytes: &[u8],
     stop: &AtomicBool,
-    name_only: bool,
+    prompt: Prompt,
 ) -> Option<String> {
     use std::io::Write;
     if stop.load(Ordering::Relaxed) {
@@ -231,22 +236,22 @@ fn recognize_pcm(
     } else {
         ("uk","Голос, готово. Голос, скасуй. Голос, зроби списком. Голос, коротше. Голос, англійською.")
     };
-    let hint = if name_only {
-        if en {
-            "Golos."
-        } else {
-            "Голос."
-        }
-    } else {
-        hint
-    };
     let mut command = Command::new(crate::find_bin("whisper-cli", "GOLOS_WHISPER")?);
+    match prompt {
+        Prompt::Commands => {
+            command.args(["--prompt", hint]);
+        }
+        Prompt::Wake => {
+            command.args(["--prompt", if en { "Golos." } else { "Голос." }]);
+        }
+        Prompt::Verify => {}
+    }
     if model.ends_with("ggml-large-v3-turbo.bin") {
         command.args(["-bs", "1", "-bo", "1", "-nf"]);
     }
     let mut child = command
         .args([
-            "-m", model, "-nt", "-np", "-l", lang, "--prompt", hint, "-of", "golos", "-f", "-",
+            "-m", model, "-nt", "-np", "-l", lang, "-of", "golos", "-f", "-",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -286,7 +291,7 @@ fn verified(config: &Settings, action: Intent, check: Option<&str>) -> bool {
     if let Some(found) = config.recognize(text) {
         return found == action;
     }
-    // A name-only Whisper pass can write the Ukrainian "и" as "ы".
+    // An unprompted Whisper pass can write the Ukrainian "и" as "ы".
     // Accept this exact variant only as corroboration of an existing send hit.
     action == Intent::Send
         && !config.en
@@ -403,13 +408,13 @@ impl Listener {
                 };
                 if let Some(action) = config.recognize(&text) {
                     // The first pass is biased towards a small command vocabulary.
-                    // A second pass must agree without seeing any action names.
+                    // A second pass must agree without any prompt, including the wake word.
                     let check = if let Some(w) = worker.as_ref() {
                         w.verify(&clip, rate, &stop)
                     } else {
                         turbo.as_ref().or(model.as_ref()).and_then(|m| {
                             let wav = audio::wav(&clip, source.rate).ok()?;
-                            recognize_pcm(m, config.en, &wav, &stop, true)
+                            recognize_pcm(m, config.en, &wav, &stop, Prompt::Verify)
                         })
                     };
                     if !verified(&config, action, check.as_deref()) {
@@ -893,7 +898,7 @@ impl Standby {
                     if let Some(range) = range.filter(|r| r.len() <= rate * 4) {
                         let Some(phrase) = audio::wav(&whole[range], src.rate)
                             .ok()
-                            .and_then(|b| recognize_pcm(&model, en, &b, &quitting, true))
+                            .and_then(|b| recognize_pcm(&model, en, &b, &quitting, Prompt::Wake))
                         else {
                             let _ = tx.send(false);
                             break;
@@ -973,6 +978,8 @@ fn reject_unconfirmed_commands_and_resumed_whispers() {
         None,
         Some(""),
         Some("Не відправляй"),
+        Some("Відправляй."),
+        Some("Надсилай!"),
         Some("Голос, скасуй"),
         Some("я сказав Голос надсилай"),
     ] {

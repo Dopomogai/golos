@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 20",
+  "candidate": "Golos 0.4.0 alpha 21",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -31,7 +31,7 @@
       "target": "mac/insertion",
       "status": "partial",
       "implementation": "native/src/mac.rs",
-      "check": "--smoke",
+      "check": "--smoke, transient_ax_loss_recovers_before_dispatch_only, no_redirect_or_late_dispatch, no_repost_on_unknown_unchanged_or_closed_field, inaccessible_initial_value_never_reads_or_confirms_a_later_value",
       "gap": "Quartz Unicode payloads and private pasteboard tested. Founder confirmed real dictation on alpha 9. Cross-app focus changes still need interactive checks."
     },
     {
@@ -89,7 +89,7 @@
       "status": "partial",
       "implementation": "native/src/state.rs",
       "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, reject_unconfirmed_commands_and_resumed_whispers, commands::tests::editor, synthetic_wake_and_button, offline_replay, offline_send_recording, codex_composer_preserves_everything_but_one_ax_terminator, auto_send_is_opt_in_and_round_trips, local_send_exercise_presses_once_even_after_an_ambiguous_result, send_alias_requires_an_enabled_whole_phrase, upgrades_preserve_custom_and_disabled_phrases",
-      "added": "Two-pass local voice commands with resumed-speech veto, timeout, isolated Helium editor, Markdown, selected text, confirmed or opt-in automatic send with local delivery status, one taught button per app, five-minute local wake session",
+      "added": "Two-pass local voice commands with unprompted verification and resumed-speech veto, timeout, isolated Helium editor, Markdown, selected text, confirmed or opt-in automatic send with local delivery status, one taught button per app, five-minute local wake session",
       "gap": "Physical voice and live selection, button and send actions still require in-app testing. No multi-action macros or permanent listening."
     },
     {

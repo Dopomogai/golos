@@ -3,6 +3,7 @@ mod app;
 mod archive;
 mod audio;
 mod commands;
+mod insertion;
 mod locale;
 mod mac;
 mod provider;

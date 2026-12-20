@@ -34,9 +34,9 @@ int golos_recognize(const char *model) {
     int n;
     float pcm[96000];
     const char *hints = p.initial_prompt;
-    // Negative lengths request verification without suggesting any action.
+    // Negative lengths request verification without suggesting either the name or the action.
     while (fread(&n, sizeof n, 1, stdin) == 1 && n != 0 && n >= -96000 && n <= 96000) {
-        p.initial_prompt = n < 0 ? "Голос." : hints;
+        p.initial_prompt = n < 0 ? NULL : hints;
         if (n < 0) n = -n;
         if (fread(pcm, sizeof(float), n, stdin) != (size_t)n) break;
         if (call_whisper_full(ctx, p, pcm, n)) break;
