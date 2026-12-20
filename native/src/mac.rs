@@ -40,6 +40,7 @@ extern "C" {
     fn CGEventKeyboardSetUnicodeString(e: Ptr, n: usize, text: *const u16);
     fn CGEventSetFlags(e: Ptr, flags: u64);
     fn CGEventPost(at: u32, e: Ptr);
+    fn CGWindowListCreate(options: u32, relative: u32) -> Ptr;
     fn CGWindowListCopyWindowInfo(options: u32, relative: u32) -> Ptr;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -66,6 +67,20 @@ impl Drop for CF {
                 CFRelease(self.0)
             }
         }
+    }
+}
+// Only query numeric IDs. No window titles, pixels or Screen Recording grant.
+// CGWindowListCreate returns raw CGWindowIDs in pointer-sized slots.
+pub fn panel_on_screen(number: isize) -> Option<bool> {
+    let id = u32::try_from(number).ok().filter(|n| *n > 0)?;
+    unsafe {
+        let list = CF(CGWindowListCreate(1, 0)); // kCGWindowListOptionOnScreenOnly
+        if list.0.is_null() {
+            return None;
+        }
+        let count = CFArrayGetCount(list.0);
+        (count > 0)
+            .then(|| (0..count).any(|i| CFArrayGetValueAtIndex(list.0, i) as usize == id as usize))
     }
 }
 unsafe fn attr(obj: Ptr, name: &str) -> Option<CF> {

@@ -11,7 +11,7 @@ use objc2::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ptr::null_mut,
     time::{Duration, Instant},
 };
@@ -113,7 +113,10 @@ struct Wings {
     age: f64,
     gap: f64,
 }
-thread_local! {static VIS:RefCell<Wings>=RefCell::new(Wings::default());}
+thread_local! {
+    static VIS:RefCell<Wings>=RefCell::new(Wings::default());
+    static PAINTED: Cell<bool> = const { Cell::new(false) };
+}
 fn meter(level: f64) -> f64 {
     // Soft knee keeps louder speech visibly dynamic on the built-in mic.
     let x = (level - 0.022).max(0.);
@@ -168,6 +171,7 @@ unsafe fn fill(frame: NSRect, r: f64, g: f64, b: f64, a: f64) {
     let _: () = msg_send![p, fill];
 }
 extern "C-unwind" fn draw(_: &AnyObject, _: Sel, _: NSRect) {
+    PAINTED.set(true);
     VIS.with_borrow(|v| unsafe {
         for i in 0..26 {
             let (h, r, g, b, a) = bar(v, i);
@@ -248,13 +252,63 @@ fn wing_frame(frame: NSRect, left: NSRect, right: NSRect, corner: bool) -> NSRec
     let y = frame.origin.y + if corner { 65. } else { frame.size.height - 32. };
     rect(x, y, width, 32.)
 }
+unsafe fn make_panel(wing: &AnyClass, frame: NSRect) -> (Id, Id) {
+    let view = new(wing);
+    let panel = window(class!(NSPanel), frame, 128);
+    let clear: Id = msg_send![class!(NSColor), clearColor];
+    let _: () = msg_send![panel,setOpaque:false];
+    let _: () = msg_send![panel,setBackgroundColor:clear];
+    let _: () = msg_send![panel,setHasShadow:false];
+    let _: () = msg_send![panel,setHidesOnDeactivate:false];
+    let _: () = msg_send![panel,setCanHide:false];
+    let _: () = msg_send![panel,setIgnoresMouseEvents:true];
+    // All Spaces, stationary, full-screen auxiliary and (macOS 13+) all
+    // applications, including other apps' Stage Manager sets.
+    let _: () = msg_send![panel,setCollectionBehavior: (1usize|16|256|(1<<18))];
+    let _: () = msg_send![panel,setLevel:101isize];
+    let _: () = msg_send![panel,setContentView:view];
+    (panel, view)
+}
+
+// AppKit sometimes reports an ordered, visible NSPanel even though its backing
+// window disappeared. Check rendering and WindowServer independently.
+#[derive(Default)]
+struct Presentation {
+    next: Option<Instant>,
+    on_screen: Option<bool>,
+    painted: Option<Instant>,
+    seen_paint: bool,
+}
+
+impl Presentation {
+    fn healthy(
+        &mut self,
+        at: Instant,
+        painted: bool,
+        probe: impl FnOnce() -> Option<bool>,
+    ) -> bool {
+        self.seen_paint |= painted;
+        if painted || self.painted.is_none() {
+            self.painted = Some(at);
+        }
+        if self.next.is_none_or(|due| at >= due) {
+            self.on_screen = probe();
+            self.next = Some(at + Duration::from_millis(225));
+        }
+        self.on_screen != Some(false)
+            && self
+                .painted
+                .is_some_and(|last| at.duration_since(last) < Duration::from_millis(450))
+    }
+}
+
 // WindowServer can finish a Space transition *after* its notification. A
 // screen rectangle alone cannot tell us whether the panel is still on screen.
 #[derive(Default)]
 struct PanelWatch {
     settle: Option<Instant>,
     lost: Option<Instant>,
-    remapped: bool,
+    rebuilt: bool,
     was_ordered: bool,
 }
 
@@ -262,7 +316,7 @@ struct PanelWatch {
 enum PanelAction {
     Keep,
     Raise,
-    Remap,
+    Rebuild,
 }
 
 impl PanelWatch {
@@ -291,7 +345,7 @@ impl PanelWatch {
         }
         if ordered && on_space && visible {
             self.lost = None;
-            self.remapped = false;
+            self.rebuilt = false;
             return if settled {
                 PanelAction::Raise
             } else {
@@ -301,10 +355,10 @@ impl PanelWatch {
         // Never repeatedly order out a window behind a temporary system overlay.
         let first = self.lost.is_none();
         let since = *self.lost.get_or_insert(at);
-        if !self.remapped && at.duration_since(since) >= Duration::from_millis(375) {
-            self.remapped = true;
+        if !self.rebuilt && at.duration_since(since) >= Duration::from_millis(375) {
+            self.rebuilt = true;
             self.settle = None;
-            PanelAction::Remap
+            PanelAction::Rebuild
         } else if settled || dropped || (first && (!ordered || !on_space)) {
             PanelAction::Raise
         } else {
@@ -333,6 +387,7 @@ pub struct Ui {
     last_frame: Option<(NSRect, NSRect)>,
     next_screen_check: Option<Instant>,
     panel_watch: PanelWatch,
+    presentation: Presentation,
     last_main: Id,
     last_pointer: Id,
     selected: Id,
@@ -363,20 +418,7 @@ impl Ui {
         let _: () = msg_send![app, setDelegate:delegate];
         let mut wing = ClassBuilder::new(c"GolosWings", class!(NSView)).unwrap();
         wing.add_method(sel!(drawRect:), draw as extern "C-unwind" fn(_, _, _));
-        let view = new(wing.register());
-        let panel = window(class!(NSPanel), rect(0., 0., 552., 32.), 128);
-        let clear: Id = msg_send![class!(NSColor), clearColor];
-        let _: () = msg_send![panel,setOpaque:false];
-        let _: () = msg_send![panel,setBackgroundColor:clear];
-        let _: () = msg_send![panel,setHasShadow:false];
-        let _: () = msg_send![panel,setHidesOnDeactivate:false];
-        let _: () = msg_send![panel,setCanHide:false];
-        let _: () = msg_send![panel,setIgnoresMouseEvents:true];
-        // All Spaces, stationary, full-screen auxiliary and (macOS 13+) all
-        // applications, including other apps' Stage Manager sets.
-        let _: () = msg_send![panel,setCollectionBehavior: (1usize|16|256|(1<<18))];
-        let _: () = msg_send![panel,setLevel:101isize];
-        let _: () = msg_send![panel,setContentView:view];
+        let (panel, view) = make_panel(wing.register(), rect(0., 0., 552., 32.));
         let frame = rect(0., 0., 960., 660.);
         let win = window(class!(NSWindow), frame, 15);
         let _: () = msg_send![win,setTitle:&*string("Golos")];
@@ -490,6 +532,7 @@ impl Ui {
             last_frame: None,
             next_screen_check: None,
             panel_watch: PanelWatch::default(),
+            presentation: Presentation::default(),
             last_main: null_mut(),
             last_pointer: null_mut(),
             selected: null_mut(),
@@ -612,7 +655,8 @@ impl Ui {
             if std::env::var_os("GOLOS_PANEL_PROBE").is_some() {
                 // Simulate a lost ordering on the real, fully transparent NSPanel.
                 // Never switch the user's desktop, steal focus or touch the mic.
-                let _: () = msg_send![self.panel, setAlphaValue:0.0f64];
+                // Hidden content on a transparent window lets us verify its ID.
+                let _: () = msg_send![self.view, setHidden:true];
                 let at = Instant::now();
                 self.maintain_panel(at, true);
                 for i in 1..=20 {
@@ -626,7 +670,39 @@ impl Ui {
                     self.maintain_panel(at + Duration::from_millis(i * 150 + 75), false);
                 }
                 let _: () = msg_send![self.panel,orderOut:null_mut::<AnyObject>()];
-                println!("AppKit restored the same non-key panel 20 times without a frame change");
+                println!("AppKit restored the non-key indicator 20 times without a frame change");
+                for _ in 0..20 {
+                    let old: isize = msg_send![self.panel, windowNumber];
+                    self.animate(0, 0., false);
+                    self.animate(1, 0., false);
+                    let fresh: isize = msg_send![self.panel, windowNumber];
+                    assert_ne!(old, fresh);
+                    self.maintain_panel(at, true);
+                    let _: () = msg_send![class!(CATransaction), flush];
+                    assert_eq!(crate::mac::panel_on_screen(fresh), Some(true));
+                    assert_eq!(crate::mac::panel_on_screen(old), Some(false));
+                    // Simulate a view with no paints, without changing its frame.
+                    for i in 1..=15 {
+                        self.maintain_panel(at + Duration::from_millis(i * 75), false);
+                    }
+                    let healed: isize = msg_send![self.panel, windowNumber];
+                    assert_ne!(healed, fresh);
+                    let _: () = msg_send![class!(CATransaction), flush];
+                    assert_eq!(crate::mac::panel_on_screen(healed), Some(true));
+                    assert_eq!(crate::mac::panel_on_screen(fresh), Some(false));
+                    // A perpetually covered view must not cause a rebuild loop.
+                    for i in 16..=40 {
+                        self.maintain_panel(at + Duration::from_millis(i * 75), false);
+                    }
+                    let stable: isize = msg_send![self.panel, windowNumber];
+                    assert_eq!(stable, healed);
+                    let key: bool = msg_send![self.panel, isKeyWindow];
+                    assert!(!key);
+                    self.animate(0, 0., false);
+                    let _: () = msg_send![class!(CATransaction), flush];
+                    assert_eq!(crate::mac::panel_on_screen(healed), Some(false));
+                }
+                println!("20 capture cycles with fresh IDs, stalled drawing recovery and no duplicate panels");
             }
             if let Some(path) = std::env::var_os("GOLOS_WING_PROBE") {
                 let rep: Id = msg_send![class!(NSBitmapImageRep),imageRepWithData:data];
@@ -698,20 +774,68 @@ impl Ui {
             self.maintain_panel(at, moved);
         }
     }
+    // The panel and view were created with +1 ownership by window() and new().
+    // Build before closing so the replacement gets a distinct WindowServer ID.
+    unsafe fn renew_panel(&mut self) {
+        let frame: NSRect = msg_send![self.panel, frame];
+        let (panel, view) = make_panel((*self.view).class(), frame);
+        let old_panel = std::mem::replace(&mut self.panel, panel);
+        let old_view = std::mem::replace(&mut self.view, view);
+        let _: () = msg_send![old_panel,orderOut:null_mut::<AnyObject>()];
+        let _: () = msg_send![old_panel, close];
+        // setReleasedWhenClosed:false leaves the original retains to us.
+        drop(Retained::from_raw(old_view));
+        drop(Retained::from_raw(old_panel));
+        self.presentation = Presentation::default();
+        PAINTED.set(false);
+        let _: () = msg_send![view,setNeedsDisplay:true];
+    }
     unsafe fn maintain_panel(&mut self, at: Instant, moved: bool) {
         let ordered: bool = msg_send![self.panel, isVisible];
         let on_space: bool = msg_send![self.panel, isOnActiveSpace];
         let occlusion: usize = msg_send![self.panel, occlusionState];
         const VISIBLE: usize = 1 << 1;
-        match self
-            .panel_watch
-            .check(at, moved, ordered, on_space, occlusion & VISIBLE != 0)
-        {
+        if moved {
+            self.presentation = Presentation::default();
+        }
+        let healthy = !moved
+            && self.presentation.healthy(at, PAINTED.replace(false), || {
+                crate::mac::panel_on_screen(msg_send![self.panel, windowNumber])
+            });
+        match self.panel_watch.check(
+            at,
+            moved,
+            ordered,
+            on_space,
+            healthy
+                && occlusion & VISIBLE != 0
+                && (!self.panel_watch.rebuilt || self.presentation.seen_paint),
+        ) {
             PanelAction::Keep => return,
             PanelAction::Raise => (),
-            PanelAction::Remap => {
-                let _: () = msg_send![self.panel,orderOut:null_mut::<AnyObject>()];
+            PanelAction::Rebuild => {
+                if !self.smoke {
+                    let status = serde_json::json!({
+                        "version":env!("CARGO_PKG_VERSION"), "at":now(), "phase":self.phase,
+                        "ordered":ordered, "active_space":on_space, "occluded":occlusion & VISIBLE == 0,
+                        "on_screen":self.presentation.on_screen,
+                        "last_paint_ms":self.presentation.painted.map(|t|at.duration_since(t).as_millis())
+                    });
+                    // A single local snapshot, no speech, window title or user input.
+                    let _ = std::thread::Builder::new()
+                        .name("panel-status".into())
+                        .spawn(move || {
+                            let _ = crate::state::save(
+                                &crate::state::root().join("panel-recovery.json"),
+                                &status,
+                            );
+                        });
+                }
+                self.renew_panel();
             }
+        }
+        if self.smoke {
+            let _: () = msg_send![self.view, setHidden:true];
         }
         let _: () = msg_send![self.panel, orderFrontRegardless];
     }
@@ -721,7 +845,13 @@ impl Ui {
                 self.start = now();
                 let ws: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
                 self.reduced = msg_send![ws, accessibilityDisplayShouldReduceMotion];
-                if self.phase == 0 && phase != 0 {
+                // Start each capture with a fresh surface after the mic is running.
+                // A long idle or display sleep can invalidate even an ordered panel.
+                let starting = matches!(phase, 1 | 2) && !matches!(self.phase, 1 | 2);
+                if starting {
+                    self.renew_panel();
+                }
+                if starting || (self.phase == 0 && phase != 0) {
                     self.selected = null_mut();
                     self.space_changed();
                     VIS.with_borrow_mut(|v| v.levels.fill(0.));
@@ -876,7 +1006,10 @@ fn panel_returns_after_late_space_change() {
         assert_eq!(watch.check(tick(t), true, true, true, true), Raise);
         assert_eq!(watch.check(tick(t + 75), false, true, true, true), Keep);
         assert_eq!(watch.check(tick(t + 150), false, true, false, false), Raise);
-        assert_eq!(watch.check(tick(t + 525), false, true, false, false), Remap);
+        assert_eq!(
+            watch.check(tick(t + 525), false, true, false, false),
+            Rebuild
+        );
         assert_eq!(watch.check(tick(t + 600), false, true, true, true), Keep);
     }
 }
@@ -893,12 +1026,12 @@ fn panel_recovers_even_without_notification() {
     assert_eq!(watch.check(tick(600), false, false, true, false), Raise);
     assert_eq!(watch.check(tick(675), false, true, true, true), Keep);
     // A short occlusion should never flash the panel. Persistent losses get
-    // one remap per incident, even for a long-running recording.
+    // one rebuild per incident, even for a long-running recording.
     for t in [750, 30750] {
         for i in 0..300 {
             assert_eq!(
                 watch.check(tick(t + 75 * i), false, true, true, false),
-                if i == 5 { Remap } else { Keep }
+                if i == 5 { Rebuild } else { Keep }
             );
         }
         assert_eq!(watch.check(tick(t + 25000), false, true, true, true), Keep);
@@ -920,4 +1053,28 @@ fn panel_quick_swipes_only_settle_once() {
             if ms == 750 { Raise } else { Keep }
         );
     }
+}
+
+#[test]
+fn presentation_needs_recent_draws() {
+    let mut p = Presentation::default();
+    let start = Instant::now();
+    let tick = |ms| start + Duration::from_millis(ms);
+    assert!(p.healthy(start, true, || Some(true)));
+    assert!(p.healthy(tick(375), false, || Some(true)));
+    assert!(!p.healthy(tick(450), false, || Some(true)));
+    assert!(!p.healthy(tick(7 * 3600 * 1000), false, || Some(true)));
+    assert!(p.healthy(tick(7 * 3600 * 1000 + 75), true, || Some(true)));
+}
+
+#[test]
+fn presentation_checks_window_server() {
+    let mut p = Presentation::default();
+    let start = Instant::now();
+    let tick = |ms| start + Duration::from_millis(ms);
+    assert!(p.healthy(start, true, || None));
+    assert!(p.healthy(tick(75), true, || panic!("polled too early")));
+    assert!(!p.healthy(tick(225), true, || Some(false)));
+    assert!(!p.healthy(tick(300), true, || panic!("lost negative probe")));
+    assert!(p.healthy(tick(450), true, || Some(true)));
 }
