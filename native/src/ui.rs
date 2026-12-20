@@ -10,7 +10,11 @@ use objc2::{
     sel,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use std::{cell::RefCell, ptr::null_mut};
+use std::{
+    cell::RefCell,
+    ptr::null_mut,
+    time::{Duration, Instant},
+};
 type Id = *mut AnyObject;
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {}
@@ -244,6 +248,71 @@ fn wing_frame(frame: NSRect, left: NSRect, right: NSRect, corner: bool) -> NSRec
     let y = frame.origin.y + if corner { 65. } else { frame.size.height - 32. };
     rect(x, y, width, 32.)
 }
+// WindowServer can finish a Space transition *after* its notification. A
+// screen rectangle alone cannot tell us whether the panel is still on screen.
+#[derive(Default)]
+struct PanelWatch {
+    settle: Option<Instant>,
+    lost: Option<Instant>,
+    remapped: bool,
+    was_ordered: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PanelAction {
+    Keep,
+    Raise,
+    Remap,
+}
+
+impl PanelWatch {
+    fn check(
+        &mut self,
+        at: Instant,
+        moved: bool,
+        ordered: bool,
+        on_space: bool,
+        visible: bool,
+    ) -> PanelAction {
+        if moved {
+            *self = Self {
+                settle: Some(at + Duration::from_millis(450)),
+                was_ordered: ordered,
+                ..Self::default()
+            };
+            return PanelAction::Raise;
+        }
+        // A panel can be ordered out even while a system sheet obscures it.
+        let dropped = self.was_ordered && !ordered;
+        self.was_ordered = ordered;
+        let settled = self.settle.is_some_and(|end| at >= end);
+        if settled {
+            self.settle = None;
+        }
+        if ordered && on_space && visible {
+            self.lost = None;
+            self.remapped = false;
+            return if settled {
+                PanelAction::Raise
+            } else {
+                PanelAction::Keep
+            };
+        }
+        // Never repeatedly order out a window behind a temporary system overlay.
+        let first = self.lost.is_none();
+        let since = *self.lost.get_or_insert(at);
+        if !self.remapped && at.duration_since(since) >= Duration::from_millis(375) {
+            self.remapped = true;
+            self.settle = None;
+            PanelAction::Remap
+        } else if settled || dropped || (first && (!ordered || !on_space)) {
+            PanelAction::Raise
+        } else {
+            PanelAction::Keep
+        }
+    }
+}
+
 pub struct Ui {
     app: Id,
     win: Id,
@@ -260,8 +329,10 @@ pub struct Ui {
     gap: f64,
     pub smoke: bool,
     reduced: bool,
-    last_frame: Option<NSRect>,
-    next_screen_check: u64,
+    // AppKit can round the requested frame to the display pixel grid.
+    last_frame: Option<(NSRect, NSRect)>,
+    next_screen_check: Option<Instant>,
+    panel_watch: PanelWatch,
     last_main: Id,
     last_pointer: Id,
     selected: Id,
@@ -299,8 +370,11 @@ impl Ui {
         let _: () = msg_send![panel,setBackgroundColor:clear];
         let _: () = msg_send![panel,setHasShadow:false];
         let _: () = msg_send![panel,setHidesOnDeactivate:false];
+        let _: () = msg_send![panel,setCanHide:false];
         let _: () = msg_send![panel,setIgnoresMouseEvents:true];
-        let _: () = msg_send![panel,setCollectionBehavior: (1usize|16|256)];
+        // All Spaces, stationary, full-screen auxiliary and (macOS 13+) all
+        // applications, including other apps' Stage Manager sets.
+        let _: () = msg_send![panel,setCollectionBehavior: (1usize|16|256|(1<<18))];
         let _: () = msg_send![panel,setLevel:101isize];
         let _: () = msg_send![panel,setContentView:view];
         let frame = rect(0., 0., 960., 660.);
@@ -379,6 +453,8 @@ impl Ui {
             let ws: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
             let nc: Id = msg_send![ws, notificationCenter];
             let _: () = msg_send![nc,addObserver:delegate, selector:sel!(space:), name:&*string("NSWorkspaceActiveSpaceDidChangeNotification"), object:null_mut::<AnyObject>()];
+            let center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![center,addObserver:delegate, selector:sel!(space:), name:&*string("NSApplicationDidChangeScreenParametersNotification"), object:null_mut::<AnyObject>()];
             let dc: Id = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
             let _: () = msg_send![dc,addObserver:delegate,selector:sel!(wake:),name:&*string("com.apple.screenIsLocked"),object:null_mut::<AnyObject>()];
             for s in [
@@ -412,7 +488,8 @@ impl Ui {
             smoke,
             reduced: false,
             last_frame: None,
-            next_screen_check: 0,
+            next_screen_check: None,
+            panel_watch: PanelWatch::default(),
             last_main: null_mut(),
             last_pointer: null_mut(),
             selected: null_mut(),
@@ -532,6 +609,25 @@ impl Ui {
             let len: usize = msg_send![data, length];
             assert!(len > 1024);
             println!("AppKit rendered {} pt camera gap, {} bytes", self.gap, len);
+            if std::env::var_os("GOLOS_PANEL_PROBE").is_some() {
+                // Simulate a lost ordering on the real, fully transparent NSPanel.
+                // Never switch the user's desktop, steal focus or touch the mic.
+                let _: () = msg_send![self.panel, setAlphaValue:0.0f64];
+                let at = Instant::now();
+                self.maintain_panel(at, true);
+                for i in 1..=20 {
+                    let _: () = msg_send![self.panel,orderOut:null_mut::<AnyObject>()];
+                    let hidden: bool = msg_send![self.panel, isVisible];
+                    assert!(!hidden);
+                    self.maintain_panel(at + Duration::from_millis(i * 150), false);
+                    let restored: bool = msg_send![self.panel, isVisible];
+                    let key: bool = msg_send![self.panel, isKeyWindow];
+                    assert!(restored && !key);
+                    self.maintain_panel(at + Duration::from_millis(i * 150 + 75), false);
+                }
+                let _: () = msg_send![self.panel,orderOut:null_mut::<AnyObject>()];
+                println!("AppKit restored the same non-key panel 20 times without a frame change");
+            }
             if let Some(path) = std::env::var_os("GOLOS_WING_PROBE") {
                 let rep: Id = msg_send![class!(NSBitmapImageRep),imageRepWithData:data];
                 let dict: Id = msg_send![class!(NSDictionary), dictionary];
@@ -551,9 +647,9 @@ impl Ui {
     // leave the screen unchanged, so re-order the nonactivating panel as well.
     pub fn space_changed(&mut self) {
         self.last_frame = None;
-        self.next_screen_check = 0;
+        self.next_screen_check = None;
     }
-    unsafe fn place(&mut self, corner: bool) {
+    unsafe fn place(&mut self, corner: bool, at: Instant) {
         let main: Id = msg_send![class!(NSScreen), mainScreen];
         let point: NSPoint = msg_send![class!(NSEvent), mouseLocation];
         let screens: Id = msg_send![class!(NSScreen), screens];
@@ -591,15 +687,33 @@ impl Ui {
         let left: NSRect = msg_send![screen, auxiliaryTopLeftArea];
         let right: NSRect = msg_send![screen, auxiliaryTopRightArea];
         let next = wing_frame(frame, left, right, corner);
-        if self.last_frame == Some(next) {
-            return;
+        let actual: NSRect = msg_send![self.panel, frame];
+        let moved = self.last_frame != Some((next, actual));
+        if moved {
+            self.gap = next.size.width - 368.;
+            let _: () = msg_send![self.panel,setFrame:next, display:true];
+            self.last_frame = Some((next, msg_send![self.panel, frame]));
         }
-        self.last_frame = Some(next);
-        self.gap = next.size.width - 368.;
-        let _: () = msg_send![self.panel,setFrame:next, display:true];
         if !self.smoke {
-            let _: () = msg_send![self.panel, orderFrontRegardless];
+            self.maintain_panel(at, moved);
         }
+    }
+    unsafe fn maintain_panel(&mut self, at: Instant, moved: bool) {
+        let ordered: bool = msg_send![self.panel, isVisible];
+        let on_space: bool = msg_send![self.panel, isOnActiveSpace];
+        let occlusion: usize = msg_send![self.panel, occlusionState];
+        const VISIBLE: usize = 1 << 1;
+        match self
+            .panel_watch
+            .check(at, moved, ordered, on_space, occlusion & VISIBLE != 0)
+        {
+            PanelAction::Keep => return,
+            PanelAction::Raise => (),
+            PanelAction::Remap => {
+                let _: () = msg_send![self.panel,orderOut:null_mut::<AnyObject>()];
+            }
+        }
+        let _: () = msg_send![self.panel, orderFrontRegardless];
     }
     pub fn animate(&mut self, phase: u8, level: f64, corner: bool) {
         unsafe {
@@ -609,8 +723,7 @@ impl Ui {
                 self.reduced = msg_send![ws, accessibilityDisplayShouldReduceMotion];
                 if self.phase == 0 && phase != 0 {
                     self.selected = null_mut();
-                    self.last_frame = None;
-                    self.next_screen_check = 0;
+                    self.space_changed();
                     VIS.with_borrow_mut(|v| v.levels.fill(0.));
                 }
                 self.phase = phase;
@@ -619,9 +732,10 @@ impl Ui {
                 }
             }
             if phase > 0 {
-                if now() >= self.next_screen_check {
-                    self.place(corner);
-                    self.next_screen_check = now() + 75;
+                let at = Instant::now();
+                if self.next_screen_check.is_none_or(|next| at >= next) {
+                    self.place(corner, at);
+                    self.next_screen_check = Some(at + Duration::from_millis(75));
                 }
                 VIS.with_borrow_mut(|v| {
                     v.phase = phase;
@@ -748,4 +862,62 @@ fn moves_between_spaces_and_displays() {
     assert_eq!(follow_screen(3, true, 3, 3, 2, 2), 3);
     assert_eq!(follow_screen(3, true, 3, 3, 1, 2), 1);
     assert_eq!(follow_screen(1, false, 2, 2, 0, 1), 2);
+}
+
+#[test]
+fn panel_returns_after_late_space_change() {
+    use PanelAction::*;
+    let mut watch = PanelWatch::default();
+    let start = Instant::now();
+    let tick = |ms| start + Duration::from_millis(ms);
+    for i in 0..20 {
+        let t = i * 1000;
+        // Notification arrives while the old Space is still visible.
+        assert_eq!(watch.check(tick(t), true, true, true, true), Raise);
+        assert_eq!(watch.check(tick(t + 75), false, true, true, true), Keep);
+        assert_eq!(watch.check(tick(t + 150), false, true, false, false), Raise);
+        assert_eq!(watch.check(tick(t + 525), false, true, false, false), Remap);
+        assert_eq!(watch.check(tick(t + 600), false, true, true, true), Keep);
+    }
+}
+
+#[test]
+fn panel_recovers_even_without_notification() {
+    use PanelAction::*;
+    let mut watch = PanelWatch::default();
+    let start = Instant::now();
+    let tick = |ms| start + Duration::from_millis(ms);
+    assert_eq!(watch.check(start, true, false, false, false), Raise);
+    assert_eq!(watch.check(tick(450), false, true, true, true), Raise);
+    assert_eq!(watch.check(tick(525), false, true, true, true), Keep);
+    assert_eq!(watch.check(tick(600), false, false, true, false), Raise);
+    assert_eq!(watch.check(tick(675), false, true, true, true), Keep);
+    // A short occlusion should never flash the panel. Persistent losses get
+    // one remap per incident, even for a long-running recording.
+    for t in [750, 30750] {
+        for i in 0..300 {
+            assert_eq!(
+                watch.check(tick(t + 75 * i), false, true, true, false),
+                if i == 5 { Remap } else { Keep }
+            );
+        }
+        assert_eq!(watch.check(tick(t + 25000), false, true, true, true), Keep);
+    }
+}
+
+#[test]
+fn panel_quick_swipes_only_settle_once() {
+    use PanelAction::*;
+    let mut watch = PanelWatch::default();
+    let start = Instant::now();
+    let tick = |ms| start + Duration::from_millis(ms);
+    for ms in [0, 150, 300] {
+        assert_eq!(watch.check(tick(ms), true, true, true, true), Raise);
+    }
+    for ms in [450, 600, 675, 750, 825, 900] {
+        assert_eq!(
+            watch.check(tick(ms), false, true, true, true),
+            if ms == 750 { Raise } else { Keep }
+        );
+    }
 }

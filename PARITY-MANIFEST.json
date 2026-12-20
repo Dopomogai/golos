@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 17",
+  "candidate": "Golos 0.4.0 alpha 18",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -21,9 +21,9 @@
       "target": "mac/wings",
       "status": "partial",
       "implementation": "native/src/ui.rs",
-      "check": "fades, --smoke, demo_frames, moves_between_spaces_and_displays",
+      "check": "fades, GOLOS_PANEL_PROBE=1 --smoke, demo_frames, moves_between_spaces_and_displays, panel_returns_after_late_space_change, panel_recovers_even_without_notification, panel_quick_swipes_only_settle_once",
       "gap": "Founder observed the animation. Switching Spaces still needs a physical test. Edit cue is in the menu.",
-      "added": "Reposition for display bounds and active Space changes, recalculate notch clearance"
+      "added": "Reposition for display bounds and active Space changes, recalculate notch clearance, check panel visibility after Space transitions and recover a lost overlay without activating the editor"
     },
     {
       "source": "dictate/insert.py",
