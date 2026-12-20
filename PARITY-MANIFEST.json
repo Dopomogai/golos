@@ -2,7 +2,7 @@
   "base": "08df429",
   "prototype": "4243b78",
   "incumbent": "golos 0.3.3 and opt-in Helium source profile",
-  "candidate": "Golos 0.4.0 alpha 19",
+  "candidate": "Golos 0.4.0 alpha 20",
   "replaceIncumbent": false,
   "routes": [
     {
@@ -78,7 +78,7 @@
       "target": "thread",
       "status": "partial",
       "implementation": "native/src/app.rs",
-      "check": "--exercise-local, tests/screens.cjs, audio_is_private_and_never_overwrites, local_archive_does_not_track_pruned_files_or_overwrite_edits, archive_requires_opt_in_and_excludes_private_audio, long_dictation_preserves_every_sample_and_never_inserts_partial_text",
+      "check": "--exercise-local, tests/screens.cjs, audio_is_private_and_never_overwrites, local_archive_does_not_track_pruned_files_or_overwrite_edits, command_cut_preserves_the_original_only_when_requested, archive_requires_opt_in_and_excludes_private_audio, long_dictation_preserves_every_sample_and_never_inserts_partial_text",
       "gap": "Retained-audio retry needs a manual recording.",
       "added": "trigger dispatch time and first mic buffer time, source of correction, remove individual clips while retaining text"
     },
@@ -88,8 +88,8 @@
       "target": "skills",
       "status": "partial",
       "implementation": "native/src/state.rs",
-      "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, commands::tests::editor, synthetic_wake_and_button, offline_replay, offline_send_recording, codex_composer_preserves_everything_but_one_ax_terminator, auto_send_is_opt_in_and_round_trips, local_send_exercise_presses_once_even_after_an_ambiguous_result, send_alias_requires_an_enabled_whole_phrase, upgrades_preserve_custom_and_disabled_phrases",
-      "added": "Hands-free commands, timeout, isolated Helium editor, Markdown, selected text, confirmed or opt-in automatic send with local delivery status, one taught button per app, five-minute local wake session",
+      "check": "exact_disables_rewriting, tests/screens.cjs, tests/commands.sh, reject_unconfirmed_commands_and_resumed_whispers, commands::tests::editor, synthetic_wake_and_button, offline_replay, offline_send_recording, codex_composer_preserves_everything_but_one_ax_terminator, auto_send_is_opt_in_and_round_trips, local_send_exercise_presses_once_even_after_an_ambiguous_result, send_alias_requires_an_enabled_whole_phrase, upgrades_preserve_custom_and_disabled_phrases",
+      "added": "Two-pass local voice commands with resumed-speech veto, timeout, isolated Helium editor, Markdown, selected text, confirmed or opt-in automatic send with local delivery status, one taught button per app, five-minute local wake session",
       "gap": "Physical voice and live selection, button and send actions still require in-app testing. No multi-action macros or permanent listening."
     },
     {

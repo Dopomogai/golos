@@ -15,6 +15,11 @@ pub struct Samples {
     pub rate: u32,
     pub data: Arc<Mutex<Vec<f32>>>,
 }
+pub struct Captured {
+    pub wav: Vec<u8>,
+    pub original: Option<Vec<u8>>,
+}
+
 pub struct Mic {
     pub samples: Arc<OnceLock<Samples>>,
     pub first: Arc<OnceLock<u64>>,
@@ -86,9 +91,21 @@ impl Mic {
     pub fn failed(&self) -> bool {
         self.worker.is_finished()
     }
-    pub fn finish(self, cut: Option<usize>) -> Result<Vec<u8>> {
+    pub fn finish(self, cut: Option<usize>, keep_original: bool) -> Result<Captured> {
         let _ = self.stop.send(cut);
-        self.worker.join().map_err(|_| "Помилка аудіопотоку")?
+        let body = self.worker.join().map_err(|_| "Помилка аудіопотоку")??;
+        // Capture is stopped. The provider and retries only see the trimmed body.
+        let original = if keep_original && cut.is_some() {
+            let src = self.samples.get().ok_or("Помилка запису")?;
+            let samples = src.data.lock().map_err(|_| "Помилка запису")?;
+            Some(wav(&samples, src.rate)?)
+        } else {
+            None
+        };
+        Ok(Captured {
+            wav: body,
+            original,
+        })
     }
 }
 struct Capture {
@@ -193,5 +210,37 @@ fn rates() {
         let data = wav(&vec![0.3; r], r as u32).unwrap();
         assert_eq!(data.len(), 32044);
         assert!(wav(&[0.; 40], r as u32).is_err())
+    }
+}
+
+#[test]
+fn command_cut_preserves_the_original_only_when_requested() {
+    for (cut, archive, full) in [
+        (Some(16000), true, true),
+        (Some(16000), false, false),
+        (None, true, false),
+    ] {
+        let (stop, rx) = std::sync::mpsc::channel::<Option<usize>>();
+        let data = Arc::new(Mutex::new([vec![0.2; 16000], vec![0.4; 8000]].concat()));
+        let src = data.clone();
+        let mic = Mic {
+            samples: Arc::new(OnceLock::from(Samples { rate: 16000, data })),
+            first: Default::default(),
+            stop,
+            peak: Default::default(),
+            worker: std::thread::spawn(move || {
+                let n = rx.recv().unwrap().unwrap_or(24000);
+                wav(&src.lock().unwrap()[..n], 16000)
+            }),
+        };
+        let got = mic.finish(cut, archive).unwrap();
+        assert_eq!(got.original.is_some(), full);
+        assert_eq!(got.wav.len(), 44 + cut.unwrap_or(24000) * 2);
+        if let Some(original) = got.original {
+            let mut w = hound::WavReader::new(&original[..]).unwrap();
+            assert_eq!(w.duration(), 24000);
+            assert_eq!(&original[44..got.wav.len()], &got.wav[44..]);
+            assert!(w.samples::<i16>().last().unwrap().unwrap() > 12000);
+        }
     }
 }

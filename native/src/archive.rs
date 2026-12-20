@@ -50,6 +50,12 @@ fn enabled(c: &Config, row: &Row) -> bool {
         && c.history
         && !matches!(row.status.as_str(), "private" | "cancelled" | "test")
 }
+pub fn original(c: &Config, row: &Row, original: Option<&[u8]>) -> io::Result<()> {
+    if let Some(bytes) = original.filter(|_| enabled(c, row)) {
+        write(&path()?, row.id, "full.wav", bytes)?;
+    }
+    Ok(())
+}
 pub fn audio(c: &Config, row: &Row, wav: &[u8]) -> io::Result<()> {
     if enabled(c, row) {
         write(&path()?, row.id, "wav", wav)?;
@@ -75,6 +81,12 @@ mod tests {
         write(&dir, 1, "wav", &fs::read(&old).unwrap()).unwrap();
         fs::remove_file(old).unwrap();
         write(&dir, 1, "wav", b"sound").unwrap();
+        write(&dir, 1, "full.wav", b"sound + command").unwrap();
+        assert_eq!(
+            fs::read(dir.join("1.full.wav")).unwrap(),
+            b"sound + command"
+        );
+        assert!(write(&dir, 1, "full.wav", b"replace").is_err());
         assert!(write(&dir, 1, "wav", b"other").is_err());
         assert_eq!(fs::read(dir.join("1.wav")).unwrap(), b"sound");
         assert_eq!(

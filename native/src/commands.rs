@@ -216,7 +216,7 @@ fn recognize_pcm(
     en: bool,
     bytes: &[u8],
     stop: &AtomicBool,
-    wake: bool,
+    name_only: bool,
 ) -> Option<String> {
     use std::io::Write;
     if stop.load(Ordering::Relaxed) {
@@ -231,7 +231,15 @@ fn recognize_pcm(
     } else {
         ("uk","Голос, готово. Голос, скасуй. Голос, зроби списком. Голос, коротше. Голос, англійською.")
     };
-    let hint = if wake && !en { "Голос." } else { hint };
+    let hint = if name_only {
+        if en {
+            "Golos."
+        } else {
+            "Голос."
+        }
+    } else {
+        hint
+    };
     let mut command = Command::new(crate::find_bin("whisper-cli", "GOLOS_WHISPER")?);
     if model.ends_with("ggml-large-v3-turbo.bin") {
         command.args(["-bs", "1", "-bo", "1", "-nf"]);
@@ -271,6 +279,39 @@ fn recognize_pcm(
             }
         }
     }
+}
+
+fn verified(config: &Settings, action: Intent, check: Option<&str>) -> bool {
+    let Some(text) = check else { return false };
+    if let Some(found) = config.recognize(text) {
+        return found == action;
+    }
+    // A name-only Whisper pass can write the Ukrainian "и" as "ы".
+    // Accept this exact variant only as corroboration of an existing send hit.
+    action == Intent::Send
+        && !config.en
+        && normalize(text) == "голос надсылай"
+        && config.recognize(&text.to_lowercase().replace("надсылай", "надсилай")) == Some(action)
+}
+
+// Quiet speech may be below the command threshold. It can veto a pending
+// action but must never initiate one. Reject peaks shorter than a syllable.
+fn resumed(samples: &[f32], rate: usize) -> bool {
+    let (mut strong, mut soft) = (0, 0);
+    samples.chunks_exact(rate / 50).any(|frame| {
+        let power = frame.iter().map(|x| x * x).sum::<f32>() / frame.len() as f32;
+        strong = if power > 0.006f32.powi(2) {
+            strong + 1
+        } else {
+            0
+        };
+        soft = if power > 0.002f32.powi(2) {
+            soft + 1
+        } else {
+            0
+        };
+        strong >= 3 || soft >= 6
+    })
 }
 
 pub struct Hit {
@@ -361,10 +402,25 @@ impl Listener {
                     break;
                 };
                 if let Some(action) = config.recognize(&text) {
+                    // The first pass is biased towards a small command vocabulary.
+                    // A second pass must agree without seeing any action names.
+                    let check = if let Some(w) = worker.as_ref() {
+                        w.verify(&clip, rate, &stop)
+                    } else {
+                        turbo.as_ref().or(model.as_ref()).and_then(|m| {
+                            let wav = audio::wav(&clip, source.rate).ok()?;
+                            recognize_pcm(m, config.en, &wav, &stop, true)
+                        })
+                    };
+                    if !verified(&config, action, check.as_deref()) {
+                        continue;
+                    }
                     let _ = tx.send(Ok(Hit {
                         action,
                         cut: Some(cut),
-                        checked,
+                        // Include the pause preceding recognition. Otherwise a quiet
+                        // continuation during those 400 ms is never rechecked.
+                        checked: detector.last,
                     }));
                 }
             }
@@ -376,14 +432,7 @@ impl Listener {
         let Ok(hit) = event else { return Some(event) };
         let source = self.samples.get()?;
         let buffer = source.data.lock().ok()?;
-        let mut consecutive = 0;
-        if buffer[hit.checked..]
-            .chunks_exact(source.rate as usize / 50)
-            .any(|frame| {
-                consecutive = if voiced(frame) { consecutive + 1 } else { 0 };
-                consecutive >= 3
-            })
-        {
+        if resumed(buffer.get(hit.checked..)?, source.rate as usize) {
             return None;
         }
         Some(Ok(hit))
@@ -907,5 +956,33 @@ fn wake_is_a_separate_phrase() {
         "«Голос, слухай»",
     ] {
         assert!(!wake_match(text, false))
+    }
+}
+
+#[test]
+fn reject_unconfirmed_commands_and_resumed_whispers() {
+    let c = Settings {
+        enabled: true,
+        ..Default::default()
+    };
+    assert!(verified(&c, Intent::Send, Some("Golos, надсилай!")));
+    assert!(verified(&c, Intent::Send, Some("Голос, надсылай.")));
+    assert!(!verified(&c, Intent::Send, Some("Голос, надсылай?")));
+    assert_eq!(c.recognize("Голос, надсылай."), None);
+    for other in [
+        None,
+        Some(""),
+        Some("Не відправляй"),
+        Some("Голос, скасуй"),
+        Some("я сказав Голос надсилай"),
+    ] {
+        assert!(!verified(&c, Intent::Send, other));
+    }
+    assert!(!verified(&c, Intent::Cancel, Some("Голос, готово")));
+    for rate in [16_000, 44_100, 48_000] {
+        assert!(resumed(&vec![0.003; rate / 5], rate));
+        assert!(resumed(&vec![0.01; rate / 10], rate));
+        assert!(!resumed(&vec![0.0001; rate], rate));
+        assert!(!resumed(&vec![0.1; rate / 50], rate));
     }
 }

@@ -33,7 +33,11 @@ int golos_recognize(const char *model) {
     p.initial_prompt = "Голос, готово. Голос, коротше. Голос, скасуй. Голос, відправляй. Голос, надсилай.";
     int n;
     float pcm[96000];
-    while (fread(&n, sizeof n, 1, stdin) == 1 && n > 0 && n <= 96000) {
+    const char *hints = p.initial_prompt;
+    // Negative lengths request verification without suggesting any action.
+    while (fread(&n, sizeof n, 1, stdin) == 1 && n != 0 && n >= -96000 && n <= 96000) {
+        p.initial_prompt = n < 0 ? "Голос." : hints;
+        if (n < 0) n = -n;
         if (fread(pcm, sizeof(float), n, stdin) != (size_t)n) break;
         if (call_whisper_full(ctx, p, pcm, n)) break;
         // Multiple segments never form a single command.

@@ -76,12 +76,19 @@ impl Worker {
         Some(Self { child, tx, rx })
     }
     pub fn decode(&self, clip: &[f32], rate: usize, stop: &AtomicBool) -> Option<String> {
+        self.run(clip, rate, stop, false)
+    }
+    pub fn verify(&self, clip: &[f32], rate: usize, stop: &AtomicBool) -> Option<String> {
+        self.run(clip, rate, stop, true)
+    }
+    fn run(&self, clip: &[f32], rate: usize, stop: &AtomicBool, verify: bool) -> Option<String> {
         let n = clip.len() * 16000 / rate;
         if !(4800..=96000).contains(&n) {
             return None;
         }
         let mut bytes = Vec::with_capacity(n * 4 + 4);
-        bytes.extend((n as i32).to_ne_bytes());
+        let header = if verify { -(n as i32) } else { n as i32 };
+        bytes.extend(header.to_ne_bytes());
         for i in 0..n {
             let a = i * rate / 16000;
             let b = ((i + 1) * rate / 16000).max(a + 1);

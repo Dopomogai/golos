@@ -44,7 +44,7 @@ enum Work {
 enum Event {
     Edited(Result<String>),
     Update(Result<String>, bool),
-    Captured(Result<Vec<u8>>),
+    Captured(Result<crate::audio::Captured>),
     Done(Box<Row>, Session),
     Models(Result<Vec<String>>),
 }
@@ -1065,11 +1065,14 @@ impl App {
         self.released = Some(Instant::now());
         self.ui.label("•••", "Обробка");
         let tx = self.capture_tx.clone();
+        let c = &self.state.config;
+        let keep_original =
+            !self.ui.smoke && self.private_model.is_none() && c.history && c.retain && c.archive;
         thread::spawn(move || {
-            let _ = tx.send(Event::Captured(mic.finish(cut)));
+            let _ = tx.send(Event::Captured(mic.finish(cut, keep_original)));
         });
     }
-    fn captured(&mut self, result: Result<Vec<u8>>) {
+    fn captured(&mut self, result: Result<crate::audio::Captured>) {
         if self.cancelled {
             self.retire_capture(!self.interrupted);
             self.busy = false;
@@ -1078,7 +1081,7 @@ impl App {
             self.ui.label("◉", "Скасовано");
             return;
         }
-        let wav = match result {
+        let crate::audio::Captured { wav, original } = match result {
             Ok(v) => v,
             Err(e) => {
                 self.retire_capture(e == "Коротке натискання");
@@ -1126,8 +1129,12 @@ impl App {
         row.context = !ctx.is_null();
         row.screen = image.is_some();
         if c.retain && c.history {
-            if !self.ui.smoke && archive::audio(c, &row, &wav).is_err() {
-                self.last_notice = archive::WARNING.into();
+            if !self.ui.smoke {
+                let full = archive::original(c, &row, original.as_deref());
+                let body = archive::audio(c, &row, &wav);
+                if full.is_err() || body.is_err() {
+                    self.last_notice = archive::WARNING.into();
+                }
             }
             row.audio = store_audio(&audio_path(row.id), &wav).is_ok();
             if row.audio && !self.ui.smoke {
